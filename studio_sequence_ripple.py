@@ -8,6 +8,8 @@ import studio_timeline as tl
 
 
 def ripple(state, instruction, assets):
+    if any(x['kind']=='participant' for x in state['layers']):raise ValueError('Remove live participant layers before ripple editing; their source anchors must be reselected')
+    if any(x['kind']=='editorial' for x in state['layers']):raise ValueError('Remove editorial layers before ripple editing; reselect their source shots')
     events=[]
     base=tl.plan({k:v for k,v in assets.items() if v.get('has_video')},instruction,current=state['base'],events=events)
     layers=deepcopy(state['layers']); transitions=deepcopy(state['transitions']); report=[]
@@ -32,11 +34,28 @@ def ripple(state, instruction, assets):
         if op=='replace':
             # Clock unchanged. Keep layers anchored; affected transitions are
             # checked against new base boundaries below.
+            if any(x['kind']=='tracked' and x['at']<b and a<x['at']+x['length'] for x in layers):raise ValueError('Replacement intersects a tracked shot; reselect its anchor before replacing picture')
             report.append(f'Replaced picture range {a}–{b}; independent layers retain timing')
             continue
         out=[]
         for x in layers:
             lo,hi=x['at'],x['at']+x['length']; name=x['id']
+            if x['kind']=='tracked':
+                # An unchanged initial source frame is required to reuse its ROI.
+                if op=='insert':
+                    if hi<=a:out.append(x)
+                    elif lo>=a:
+                        out.append({**x,'at':lo+b});report.append(f'Moved tracked {name} by +{b} frames')
+                    else:raise ValueError('Insertion splits a tracked shot; reselect its anchor or shorten the track')
+                else:
+                    if hi<=a:out.append(x)
+                    elif lo>=b:
+                        out.append({**x,'at':lo-(b-a)});report.append(f'Moved tracked {name} by -{b-a} frames')
+                    elif a<=lo and hi<=b:report.append(f'Removed tracked {name}: entire tracked shot cut')
+                    elif lo<a and hi<=b and a-lo>=6:
+                        out.append({**x,'length':a-lo});report.append(f'Trimmed tracked {name} to {a-lo} frames; anchor retained')
+                    else:raise ValueError('Cut changes a tracking anchor or splits its shot; reselect the anchor or shorten the track')
+                continue
             if op=='insert':
                 if hi<=a:out.append(x)
                 elif lo>=a:out.append({**x,'at':lo+b});report.append(f'Moved {name} by +{b} frames')

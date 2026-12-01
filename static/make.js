@@ -16,13 +16,39 @@ const AUDIO_ACCEPT = 'audio/*,video/*,.mp3,.wav,.m4a,.aac,.flac,.ogg,.opus,.mp4,
 const IMG_ACCEPT = 'image/png,image/jpeg,.png,.jpg,.jpeg';
 const VIDEO_ACCEPT = 'video/*,.mp4,.mov,.mkv,.webm,.m4v';
 
+const MV_DIRECTIONS = [['original','Original'],['golden','Golden Hour Cinema'],['noir','Underground Noir'],['clean','Clean Performance'],['kinetic','Kinetic Performance'],['emerald','Emerald Grunge'],['daylight','Daylight Narrative'],['signature','Skelly Signature (motion beta)'],['monochrome','Monochrome Street'],['ritual','Ritual Cinema']];
+const MV_OVERRIDES = [['auto','Follow blended direction'],['off','Off'],...MV_DIRECTIONS];
+const MV_SECTIONS=[['auto','Follow main mix'],...MV_DIRECTIONS];
+const MV_MARK=[['off','Off'],['card','Black emblem card'],['dissolve','Dissolve over footage'],['reveal','Emblem reveal']];
 const TABS = [
   { id: 'mv', title: 'Music video', endpoint: '/api/music-video', go: 'Make the music video',
-    blurb: 'Pick a song and some footage. Every cut lands on the beat, faster in loud sections, with a flash at each drop. Works best with a steady tempo.',
+    blurb: 'Mix two visual directions, then override camera, color and beat accents independently. Edits follow a steady beat grid; scene-aware depth effects remain in development.',
     fields: [
       { name: 'song', label: 'Song', type: 'file', accept: AUDIO_ACCEPT, required: true, wide: true },
       { name: 'clips', label: 'Footage (1 to 12 video clips)', type: 'file', accept: VIDEO_ACCEPT, multiple: true, required: true, wide: true },
-      { name: 'intensity', label: 'Cut speed', type: 'select', value: 'medium', options: [['calm', 'Calm (every 4 to 8 beats)'], ['medium', 'Medium'], ['hype', 'Hype (every 1 to 2 beats)']] },
+      { name: 'direction', label: 'Primary direction', type: 'select', value: 'original', options: MV_DIRECTIONS },
+      { name: 'direction_secondary', label: 'Blend with', type: 'select', value: 'original', options: MV_DIRECTIONS },
+      { name: 'direction_blend', label: 'Direction mix', type: 'range', min: 0, max: 100, value: 0, wide: true },
+      { name: 'intensity', label: 'Cut speed', type: 'select', value: 'auto', options: [['auto','Follow blended direction'],['calm', 'Calm (every 4 to 8 beats)'], ['medium', 'Medium'], ['hype', 'Hype (every 1 to 2 beats)']] },
+      { name: 'camera', label: 'Camera punch-ins', type: 'select', value: 'auto', options: MV_OVERRIDES },
+      { name: 'grade', label: 'Color grade', type: 'select', value: 'auto', options: MV_OVERRIDES },
+      { name: 'accents', label: 'Beat accents', type: 'select', value: 'auto', options: MV_OVERRIDES },
+      { name: 'timing', label: 'Music timing', type: 'select', value: 'grid', options: [['grid','Beat grid'],['adaptive','Adaptive attack cues (beta)'],['narrative','Narrative — acoustic sections'],['vocal','Vocal phrases — local model (beta)']] },
+      { name: 'performance_mode', label: 'Performance framing', type: 'select', value: 'off', options: [['off','Follow direction'],['motion','Protect motion / wide framing']] },
+      { name: 'lowlight', label: 'Low-light recovery', type: 'select', value: 'follow', options: [['follow','Follow direction'],['off','Preserve original darkness'],['auto','Recover dark footage']] },
+      { name: 'source_clock', label: 'Source timing', type: 'select', value: 'montage', options: [['montage','Automatic montage'],['synchronized','One aligned performance — keep timing'],['scratch','Match recorded audio (beta)']] },
+      { name: 'opening_direction', label: 'Opening direction', type: 'select', value: 'auto', options: MV_SECTIONS },
+      { name: 'ending_direction', label: 'Ending direction', type: 'select', value: 'auto', options: MV_SECTIONS },
+      { name: 'ending_hold', label: 'Continuous closing shot', type: 'select', value: '0', options: [['0','Follow pacing'],['6','6 seconds'],['10','10 seconds'],['14','14 seconds']], hint: 'Use Narrative/Vocal timing with one aligned performance. Short songs are capped.' },
+      { name: 'audio_copy', label: 'Copy original audio (AAC / ALAC / MP3)', type: 'check', value: false, hint: 'Preserves encoded soundtrack; no extra end card.' },
+      { name: 'emblem_opening', label: 'Intro', type: 'select', value: 'off', options: [...MV_MARK,['late_reveal','Delayed musical reveal']] },
+      { name: 'emblem_accents', label: 'Musical punctuation', type: 'select', value: 'off', options: [['off','Off'],['overlay','Soft overlay'],['insert','Short signature insert']] },
+      { name: 'emblem_ending', label: 'Outro', type: 'select', value: 'off', options: MV_MARK },
+      { name: 'emblem_ink', label: 'Artwork color', type: 'select', value: 'white', options: [['white','Monochrome white'],['original','Original Skelly green'],['alternate','Alternate green / white'],['green','Solid emerald'],['red','Solid crimson'],['gold','Solid gold'],['custom','Custom hex color']] },
+      { name: 'emblem_hex', label: 'Custom color (#RRGGBB)', type: 'text', max: 7, value: '#67bd44', showIf: {emblem_ink:'custom'} },
+      { name: 'emblem_assets', label: 'Custom emblems (up to 4 PNGs)', type: 'file', accept: 'image/png', multiple: true, wide: true, hint: 'Optional. Rotate artwork between signature events.' },
+      { name: 'emblem_ending_seconds', label: 'Closing emblem duration', type: 'select', value: '1.2', options: [['1.2','1.2 seconds'],['2','2 seconds'],['3','3 seconds'],['5','5 seconds']] },
+      { name: 'emblem_size', label: 'Emblem size', type: 'select', value: 'medium', options: [['small','Small'],['medium','Medium'],['large','Large']] },
       ASPECT, RES,
       { name: 'title', label: 'Song title (optional)', type: 'text', max: 70 }, { name: 'artist', label: 'Artist (optional)', type: 'text', max: 60 },
       WATERMARK, ENDCARD] },
@@ -304,6 +330,12 @@ function fieldNode(field) {
   if (field.type === 'select') {
     input = el('select', { name: field.name }, ...field.options.map(([value, text]) => el('option', { value, text })));
     input.value = field.value;
+  } else if (field.type === 'range') {
+    input = el('input', { type: 'range', name: field.name, min: field.min, max: field.max, step: 1 }); input.value = field.value;
+    const output = el('output', {class:'direction-mix-value', 'aria-live':'polite'});
+    wrap.classList.add('direction-mix');
+    wrap.append(el('span', {text:field.label}),input,output);
+    wrap.ctl=input;wrap.sync=()=>{const v=Number(input.value);output.textContent=(100-v)+'% primary  /  '+v+'% secondary';};input.addEventListener('input',wrap.sync);wrap.sync();return wrap;
   } else if (field.type === 'textarea') {
     input = el('textarea', { name: field.name, rows: '5', maxlength: '1200' }); input.value = field.value || '';
   } else if (field.type === 'check') {
@@ -327,6 +359,7 @@ function fieldNode(field) {
   if (field.type === 'check') wrap.append(input, field.label);
   else wrap.append(ui().el('span', { text: field.label }), input);
   if (field.hint) wrap.append(ui().el('small', { text: field.hint }));
+  if (field.name.startsWith('emblem_')) wrap.classList.add('mv-emblem-field');
   wrap.ctl = input; return wrap;
 }
 
@@ -354,8 +387,9 @@ function readForm(tab) {
 
 function applyVisibility(tab) {
   for (const field of tab.fields) {
-    if (!field.showIf) continue;
     const node = state.inputs.get(field.name);
+    if (node?.sync) node.sync();
+    if (!field.showIf) continue;
     const show = Object.entries(field.showIf).every(([name, value]) => { const n = state.inputs.get(name); return n && n.ctl.value === value; });
     node.hidden = !show; node.classList.toggle('hidden', !show);
   }
@@ -379,6 +413,19 @@ function paintTab(tab) {
     node.ctl.addEventListener('change', () => applyVisibility(tab));
   }
   const go = el('button', { type: 'button', class: 'primary-btn make-go', id: 'makeGo', text: tab.go, onclick: () => run(tab) });
+  if(tab.id==='mv'){
+    function group(id,heading,names,icon){
+      const i=nodes.findIndex(n=>n===state.inputs.get(names[0]));
+      const picked=names.map(name=>state.inputs.get(name));
+      const summary=el('summary',{class:'mv-group-summary'},...(icon?[el('img',{src:'/static/skelly-skull.png',alt:'Skelly emblem'})]:[]),el('div',{},el('b',{text:heading}),el('small',{text:icon?'Intro, musical inserts and closing mark':'Timing, camera, grade and song sections'})),el('span',{class:'mv-group-arrow',text:'⌄'}));
+      const block=el('details',{class:'mv-group wide',id},summary,el('div',{class:'mv-group-grid'},...picked));
+      nodes.splice(i,picked.length,block);
+    }
+    group('mvCreative','Creative controls',['intensity','camera','grade','accents','timing','performance_mode','source_clock','lowlight','audio_copy','opening_direction','ending_direction','ending_hold'],false);
+    group('mvSignature','Skelly signature',['emblem_opening','emblem_accents','emblem_ending','emblem_ink','emblem_hex','emblem_size','emblem_ending_seconds','emblem_assets'],true);
+    // Selecting a preset or reopening a remembered project must not wipe the
+    // independent choices; the form serializer still owns all nested fields.
+  }
   $('makeForm').replaceChildren(...nodes, go);
   restore(tab);
   applyVisibility(tab);
@@ -391,6 +438,7 @@ function infoLine(out) {
   const bits = [];
   if (out.bpm) bits.push(Math.round(out.bpm) + ' BPM' + (out.confidence !== undefined ? ' (' + Math.round(out.confidence * 100) + '% sure)' : ''));
   if (out.cuts) bits.push(out.cuts + ' cuts from ' + out.clips + ' clip' + (out.clips === 1 ? '' : 's'));
+  if (out.direction){const label=k=>MV_DIRECTIONS.find(x=>x[0]===k)?.[1]||k;bits.push(label(out.direction.primary)+(out.direction.blend?' + '+label(out.direction.secondary)+' ('+out.direction.blend+'%)':''));}
   if (out.seconds && !out.scenes) bits.push(Math.round(out.seconds) + ' s');
   if (out.matched) bits.push('loudness matched (' + out.gain_db + ' dB on the second file)');
   return bits.join(' · ');

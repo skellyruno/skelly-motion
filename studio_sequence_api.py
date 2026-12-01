@@ -1,11 +1,14 @@
 """Project-scoped persistent sequence endpoints; reuses the app's job lifecycle."""
 from pathlib import Path
-import re,time,os,tempfile,uuid,shutil,json
+import re,time,os,tempfile,uuid,shutil,json,base64,subprocess
 from fastapi import APIRouter,HTTPException,UploadFile,File,Form
 from fastapi.responses import FileResponse
 from pydantic import BaseModel,Field
 import studio_sequence as seq
+import studio_tracked_graphic as tracked
 import studio_sequence_documentary as documentary
+from studio_mv_sequence_assets import assets as scene_assets
+from studio_mv_live_participant import artworks as participant_artworks
 import studio_sequence_creative as creative
 import studio_sequence_render as renderer
 import studio_timeline as tl
@@ -15,6 +18,12 @@ from studio_timeline_api import FORMATS
 class Mutation(BaseModel):
     revision:int=Field(ge=0)
     action:dict
+class TrackingFrame(BaseModel):
+    revision:int=Field(ge=0,strict=True)
+    at:int=Field(ge=0,strict=True)
+    discover:str=Field(default='manual',pattern=r'^(manual|performer|moving|surface|pose|hand)$')
+    length:int=Field(default=30,ge=6,le=900,strict=True)
+    format:str=Field(default='720p',pattern=r'^(720p|1080p|portrait|square)$')
 class Request(BaseModel):
     revision:int=Field(ge=0)
     instruction:str=Field(default='',max_length=500)
@@ -45,6 +54,8 @@ def build_router(*,project_dir,read_project,broll_library,brand_asset,probe_medi
             try:assets[k]=asset(item['path'],keys,any(v.casefold() in ('music','soundtrack','score','instrumental') for v in keys))
             except (ValueError,OSError,RuntimeError):continue
         assets.update({k:v for k,v in documentary.assets(root).items() if k not in assets})
+        assets.update({k:v for k,v in scene_assets(root).items() if k not in assets})
+        assets.update({k:v for k,v in participant_artworks(root).items() if k not in assets})
         folder=root/'sequence-music'
         if folder.is_dir() and not folder.is_symlink():
             for track in sorted(folder.iterdir())[:8]:
@@ -101,6 +112,20 @@ def build_router(*,project_dir,read_project,broll_library,brand_asset,probe_medi
             return {'id':key,'duration':float(info['duration'])}
         try:return respond(f)
         finally:file.file.close()
+    @router.post('/tracking-frame')
+    def tracking_frame(pid:str,body:TrackingFrame):
+        def f():
+            _,_,assets,store=context(pid);state=store.snapshot(body.revision)
+            w,h=FORMATS[body.format]
+            try:picture=tracked.preview_frame(state,assets,body.at,w,h)
+            except subprocess.TimeoutExpired as exc:raise ValueError('Tracking reference frame timed out') from exc
+            candidates=[];checked=0;message=''
+            if body.discover!='manual':
+                try:picture,candidates,checked,message=tracked.discover(state,assets,body.at,w,h,body.discover,picture,body.length)
+                except subprocess.TimeoutExpired as exc:raise ValueError('Tracking discovery timed out') from exc
+            store.snapshot(body.revision)
+            return {'image':base64.b64encode(picture).decode('ascii'),'at':body.at,'revision':body.revision,'candidates':candidates,'checked_frames':checked,'discovery_message':message}
+        return respond(f)
     @router.post('/preview-edit')
     def preview(pid:str,body:Mutation):
         def f():

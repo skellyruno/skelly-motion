@@ -6,6 +6,9 @@ import studio_sequence as seq
 import studio_edit as edit
 import studio_performance as perf
 import studio_sequence_quality as quality
+import studio_tracked_graphic as tracked
+import studio_mv_live_participant as live
+import studio_mv_live_editorial as editorial
 
 def run(args, cancel, timeout=1800):
     with tempfile.TemporaryFile() as err:
@@ -31,8 +34,11 @@ def render(state,assets,target,*,width=1280,height=720,cancel=lambda:None,progre
         copy_picture=prepared is not None
         if copy_picture:base=prepared;progress(65)
         else:tl.render(state['base'],assets,base,width=width,height=height,check_cancel=cancel,progress=lambda n,t:progress(round(65*n/t)))
-        args=['-i',str(base)]; filters=['[0:v]setpts=PTS-STARTPTS[v0]','[0:a]aresample=48000,aformat=channel_layouts=stereo,asetpts=N/SR/TB,apad,atrim=end_sample='+str(samples)+'[voice]'];video='v0';idx=1;audio=[];music=[]
-        for i,x in enumerate(state['layers']):
+        args=['-i',str(base)]; filters=['[0:v]setpts=PTS-STARTPTS[v0]','[0:a]aresample=48000,aformat=channel_layouts=stereo,asetpts=N/SR/TB,apad,atrim=end_sample='+str(samples)+'[voice]'];video='v0';idx=1;audio=[];music=[];tracking=[];participants=[];editorial_layers=[]
+        # Live participants are composited before explicitly allowed foreground labels.
+        # Other picture effects cannot overlap a live layer; retain their relative order.
+        ordered=sorted(state['layers'],key=lambda x:x['kind']!='participant')
+        for i,x in enumerate(ordered):
             n=x['length'];at=x['at'];dur=n/30;label=f'l{i}'
             if x['kind']=='visual':
                 args+=['-ss',f"{x['offset']/30:.9f}",'-i',media(x['asset'])]
@@ -41,6 +47,24 @@ def render(state,assets,target,*,width=1280,height=720,cancel=lambda:None,progre
                 if fi:f+=f',fade=t=in:s=0:n={fi}:alpha=1'
                 if fo:f+=f',fade=t=out:s={n-fo}:n={fo}:alpha=1'
                 filters.append(f+f',setpts=PTS+{at}/30/TB[{label}]')
+                filters.append(f'[{video}][{label}]overlay=eof_action=pass:repeatlast=0:enable=gte(t\\,{at}/30)*lt(t\\,{at+n}/30)[v{i+1}]');video=f'v{i+1}'
+            elif x['kind']=='participant':
+                shot=tmp/f'participant-{i}.mp4'
+                participants.append({'id':x['id'],**live.render(base,x,assets,shot,width,height,cancel=cancel)})
+                args+=['-i',str(shot)]
+                filters.append(f'[{idx}:v]format=yuva420p,trim=end_frame={n},setpts=PTS-STARTPTS+{at}/30/TB[{label}]')
+                filters.append(f'[{video}][{label}]overlay=eof_action=pass:repeatlast=0:enable=gte(t\\,{at}/30)*lt(t\\,{at+n}/30)[v{i+1}]');video=f'v{i+1}'
+            elif x['kind']=='editorial':
+                shot=tmp/f'editorial-{i}.mp4'
+                editorial_layers.append({'id':x['id'],**editorial.render(base,x,shot,width,height,cancel=cancel)})
+                args+=['-i',str(shot)]
+                filters.append(f'[{idx}:v]format=yuva420p,trim=end_frame={n},setpts=PTS-STARTPTS+{at}/30/TB[{label}]')
+                filters.append(f'[{video}][{label}]overlay=eof_action=pass:repeatlast=0:enable=gte(t\\,{at}/30)*lt(t\\,{at+n}/30)[v{i+1}]');video=f'v{i+1}'
+            elif x['kind']=='tracked':
+                folder=tmp/f'track-{i}'
+                tracking.append({'id':x['id'],**tracked.write_frames(base,folder,x,width,height,cancel=cancel)})
+                args+=['-framerate','30','-start_number','0','-i',str(folder/'%04d.png')]
+                filters.append(f'[{idx}:v]format=rgba,trim=end_frame={n},setpts=PTS-STARTPTS+{at}/30/TB[{label}]')
                 filters.append(f'[{video}][{label}]overlay=eof_action=pass:repeatlast=0:enable=gte(t\\,{at}/30)*lt(t\\,{at+n}/30)[v{i+1}]');video=f'v{i+1}'
             else:
                 if x['kind']=='music':args+=['-ss',f"{x['offset']/30:.9f}",'-i',media(x['asset'])]
@@ -94,4 +118,4 @@ def render(state,assets,target,*,width=1280,height=720,cancel=lambda:None,progre
             fallback=f'{selected} failed during sequence encoding; retried on CPU'
             out.unlink(missing_ok=True);selected='libx264';encode(selected)
         cancel();review=quality.verify(out,total,width,height);seq.validate(state,assets);os.replace(out,target);progress(100)
-        return {"encoder":selected,"fallback":fallback,"gpu_scope":"No picture re-encode" if copy_picture else "Final H.264 encoding only","review":review}
+        return {"encoder":selected,"fallback":fallback,"gpu_scope":"No picture re-encode" if copy_picture else "Final H.264 encoding only","review":review,"tracking":tracking,"participants":participants,"editorial":editorial_layers}

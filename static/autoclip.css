@@ -203,3 +203,117 @@ select.further{background:#1b221d;border:1px solid #303c32;color:#cdd9ce;border-
 .mv-group-summary::-webkit-details-marker{display:none}.mv-group-summary img{width:35px;height:35px;object-fit:contain;flex:none}.mv-group-summary div{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1}.mv-group-summary small{font-size:11px;color:#a5b9ab;font-weight:400}.mv-group-arrow{color:#a8d4b0;font-size:17px;line-height:1}.mv-group[open] .mv-group-arrow{transform:rotate(180deg)}
 .mv-group-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px;padding:12px;border-top:1px solid #34493a}.mv-group-grid .make-field{min-width:0}.mv-group-grid .make-field select{min-width:0;max-width:100%}
 @media(max-width:760px){.mv-group-grid{grid-template-columns:minmax(0,1fr)}}
+
+/* R22 production review: readable, scoped to the existing music panel. */
+#seqCuePanel{padding:12px;border:1px solid #34483a;border-radius:9px;min-width:0;box-sizing:border-box}
+#seqCuePanel>summary{font-size:14px;font-weight:650;color:#e5f1e6;cursor:pointer}
+#seqCuePanel .preset-bar{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px;margin:10px 0}
+#seqCuePanel .preset-bar label{min-width:0;max-width:100%;font-size:12px;color:#d5e5d6}
+#seqCuePanel select{max-width:100%}
+#seqCuePanel .clip-fine{color:#b8cbbc;font-size:12px;line-height:1.55;margin:7px 0;overflow-wrap:anywhere}
+#seqPlanResult:not(:empty){padding:10px 12px;background:#101913;border:1px solid #34483a;border-radius:7px}
+#seqPlanResult>strong{display:block;color:#e5f2e6;font-size:13px;margin-bottom:6px;line-height:1.6}
+#seqPlanResult .production-shot{padding:5px 0;border-top:1px solid #2d4031;font-variant-numeric:tabular-nums;color:#d1e1d3}
+#seqPlanResult .production-take{color:#b1e9a5;font-weight:500;padding-top:6px}
+#seqPlanApply{margin-top:5px;white-space:normal}
+
+/* R23 optional production controls, scoped to the existing editor. */
+.production-options{min-width:0;color:#c5d8c9;font-size:12px;line-height:1.5}
+.production-options label{display:block;overflow-wrap:anywhere}
+.production-options input[type=checkbox]{accent-color:var(--accent);vertical-align:middle;margin-right:5px}
+.production-options details,.production-options[open]{margin:7px 0;padding:8px;border:1px solid #34483a;border-radius:7px}
+.production-options summary{cursor:pointer;color:#d9e9db;font-weight:600}
+.production-options textarea{display:block;width:100%;box-sizing:border-box;min-height:48px;resize:vertical;margin:5px 0}
+
+/* Production continuity board; keep the existing editor palette and responsive layout. */
+.production-options textarea,.production-board textarea,.production-board input:not([type=checkbox]){background:#101913;color:#e1eee3;border:1px solid #3b5140;border-radius:6px;padding:8px;box-sizing:border-box}
+.production-board{padding:12px;border:1px solid #34483a;border-radius:9px;min-width:0}
+.production-board>summary{color:#e5f1e6;font-size:14px;font-weight:650;cursor:pointer}
+.production-board .clip-fine{color:#b8cbbc;font-size:12px;line-height:1.55;overflow-wrap:anywhere}
+.production-board .board-block{margin:10px 0;padding:10px;border:1px solid #34483a;border-radius:7px;min-width:0;display:grid;gap:8px}
+.production-board label{display:block;color:#d5e5d6;font-size:12px;min-width:0}
+.production-board textarea,.production-board select,.production-board input:not([type=checkbox]){width:100%;max-width:100%;min-width:0;box-sizing:border-box}
+.production-board .board-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.production-board .board-ref{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:6px 0;border-top:1px solid #2d4031;color:#d1e1d3;overflow-wrap:anywhere}
+.production-board .board-ref span{flex:1;min-width:120px}
+.production-board img{max-width:100%;max-height:216px;border-radius:6px;object-fit:contain}
+.production-board button{justify-self:start;max-width:100%;white-space:normal}
+.production-board [hidden]{display:none!important}
+@media(max-width:650px){.production-board .board-fields{grid-template-columns:minmax(0,1fr)}}
+
+/* Keep each production task within a practical viewport, with the existing green theme. */
+.production-board{color-scheme:dark}
+.production-board .board-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.production-board .board-tabs button[aria-pressed="true"]{background:#304e36;border-color:#86c98a;color:#eef8ee}
+.production-board .board-media{padding:8px 0;border-bottom:1px solid #34483a}
+.production-board select{background:#101913;color:#e1eee3;border:1px solid #3b5140;border-radius:6px;padding:8px;min-height:32px}
+.production-board input[type=checkbox]{accent-color:var(--accent);vertical-align:middle}
+.production-board .board-block{margin:8px 0;padding:9px;gap:6px}
+.production-board .board-concept{padding:8px;border:1px solid #34483a;border-radius:7px;margin-top:8px}
+.production-board .board-concept summary{cursor:pointer;color:#d8e8db;font-size:12px;font-weight:600}
+.production-board .board-concept textarea{display:block;margin:6px 0;resize:vertical}
+.production-board img{max-height:144px;max-width:min(100%,256px);justify-self:start}
+.production-board .board-block .preset-bar{margin:0;gap:6px;flex-wrap:wrap}
+.production-board .board-block .clip-fine{margin:3px 0}
+
+/* Stem/camera mapping uses the established production workspace controls. */
+.stem-panel .stem-pair{padding:8px;margin:8px 0;border:1px solid #34483a;border-radius:7px}
+.stem-panel .stem-pair-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;color:#d6e7d8}
+.stem-panel .stem-pair-head button{font-size:11px;padding:3px 8px}
+.stem-panel #seqStemResult:not(:empty){padding:9px;border:1px solid #34483a;border-radius:7px;background:#101913}
+.stem-panel .production-shot{padding:5px 0;border-top:1px solid #2d4031;overflow-wrap:anywhere}
+.stem-panel #seqStemPairs{max-height:365px;overflow-y:auto;scrollbar-color:#486b4d #101913}
+
+/* Production provider and interchange panels share the established palette. */
+.production-board .board-generation{min-width:0;border:1px solid #34483a;border-radius:7px;padding:8px}
+.production-board .board-generation summary{font-size:13px;font-weight:600;cursor:pointer;color:#d8e8db}
+.production-board .board-generation button{margin-top:8px}
+.production-board .board-generation video{display:block;width:100%;max-width:480px;max-height:260px;border-radius:6px;margin-top:8px;background:#101913}
+#seqInterchangePanel .preset-bar{flex-wrap:wrap;gap:6px}
+#seqNleStatus:not(:empty){background:#101913;border:1px solid #34483a;border-radius:7px;padding:8px}
+#seqNleStatus .nle-warning{padding:5px 0;border-top:1px solid #2d4031;overflow-wrap:anywhere}
+
+#seqScoutPanel .scout-candidate{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px;align-items:center;border-top:1px solid #2d4031;padding:7px 0;color:#d1e1d3;font-size:12px}
+#seqScoutPanel .scout-candidate span{overflow-wrap:anywhere;min-width:0}
+#seqScoutPanel .scout-candidate button{margin:0;font-size:11px;padding:5px 8px}
+#seqScoutPanel img{width:100%;max-width:384px;max-height:216px;object-fit:contain;margin:6px 0;border-radius:6px}
+@media(max-width:650px){#seqScoutPanel .scout-candidate{grid-template-columns:repeat(2,minmax(0,1fr))}#seqScoutPanel .scout-candidate span{grid-column:1/-1}}
+
+/* Keep measured evidence alongside its candidate controls on wide displays. */
+#seqScoutPanel .scout-evidence{display:grid;gap:12px;align-items:start;grid-template-columns:minmax(0,1fr)}
+#seqScoutPanel .scout-evidence:has(img:not([hidden])){grid-template-columns:minmax(0,1fr) minmax(0,384px)}
+#seqScoutPanel .scout-candidate{grid-template-columns:repeat(2,minmax(0,auto));justify-content:start;gap:7px}
+#seqScoutPanel .scout-candidate span{grid-column:1/-1}
+#seqScoutPanel .scout-evidence img{margin:0;justify-self:end}
+#seqStemAlignStatus{flex:1;min-width:180px;line-height:1.5;overflow-wrap:anywhere}
+#seqStemAlignStatus:not(:empty){padding:6px 0}
+@media(max-width:760px){#seqScoutPanel .scout-evidence:has(img:not([hidden])){grid-template-columns:minmax(0,1fr)}#seqScoutPanel .scout-evidence img{justify-self:start}}
+
+#seqComfyPanel textarea{resize:vertical;min-height:64px;margin-top:4px}
+#seqComfyPanel #seqComfyRefs{overflow-wrap:anywhere}
+#seqComfyPanel video{max-width:480px}
+
+/* A consistent review surface for every completed sequence, not just tracked shots. */
+#seqOutput:not(:empty){display:grid;gap:8px;margin-top:12px;padding:12px;border:1px solid var(--line,#35473a);border-radius:7px;background:#121b15;min-width:0}
+#seqOutput p{margin:0;font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+#seqOutput .sequence-export-preview{display:block;width:100%;max-width:960px;max-height:420px;background:#090d0b;border-radius:6px;justify-self:center}
+#seqOutput .sequence-export-links{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+#seqOutput .sequence-export-links a{font-size:12px}
+
+/* Readable export links and compact evidence panels. */
+#seqOutput .sequence-export-links a{color:#9fe9b3;text-decoration:underline;text-underline-offset:3px;font-weight:600}
+#seqOutput .sequence-export-links a:hover{color:#e6ffec}
+#seqOutput .sequence-export-links a:focus-visible{outline:2px solid #9fe9b3;outline-offset:4px;border-radius:2px}
+#seqBasePreviewPanel #seqPreviewAt{flex:1;min-width:100px;accent-color:#80cc98}
+#seqBasePreviewPanel img{display:block;max-width:480px;width:100%;max-height:270px;object-fit:contain;margin:6px auto;border-radius:6px}
+#seqBasePreviewPanel img[hidden],#seqComparePanel img[hidden],#seqVocalTranscript[hidden]{display:none}
+#seqComparePanel img{display:block;width:100%;max-width:744px;height:auto;max-height:none;object-fit:contain;margin:8px auto;border-radius:5px}
+#seqCompareWarnings{line-height:1.6}
+#seqVocalPanel textarea{width:100%;min-height:80px;resize:vertical}
+#seqVocalTranscript{max-height:180px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#0e1611;padding:8px;border:1px solid #35473a;border-radius:6px;font:inherit;font-size:12px;color:#d8e8db}
+#seqVocalPanel .preset-bar{flex-wrap:wrap}
+
+/* Legible advisory evidence; no change to the production layout. */
+.production-board .board-direction-evidence{margin:6px 0;padding:9px 10px;background:#15241a;border:1px solid #365543;border-radius:6px;color:#d8ebdd;font-size:12px;line-height:1.55;overflow-wrap:anywhere;min-width:0}
+.production-board .board-direction-evidence strong{display:block;color:#e6f6eb;margin-bottom:4px}
+.production-board .board-direction-evidence p{margin:5px 0 0;color:#b8d3bf}

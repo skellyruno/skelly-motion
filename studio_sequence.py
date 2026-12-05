@@ -8,9 +8,13 @@ import studio_timeline as tl
 import studio_tracked_graphic as tracked
 import studio_mv_live_participant as live
 import studio_mv_live_editorial as editorial
+import studio_cinematic_layers as cine
+import studio_cinematic_effects as effects
 
 SCHEMA=1
 HISTORY=24
+STORE_LIMIT=4_000_000
+MAX_SOURCE_FRAMES=24*60*60*30
 MAX_LAYERS=12
 LOCK=threading.RLock()
 SFX={'pop','whoosh','riser','impact'}
@@ -24,8 +28,10 @@ def gain(n):
     return float(n)
 
 def version(asset):
-    p=Path(asset['path']); s=p.stat()
-    if not p.is_file() or p.is_symlink():raise ValueError('Invalid media')
+    p=Path(asset['path'])
+    if not p.is_file() or p.is_symlink():raise ValueError('Missing or invalid media')
+    try:s=p.stat()
+    except OSError as exc:raise ValueError('Missing or invalid media') from exc
     return [str(p.resolve()),s.st_size,s.st_mtime_ns]
 
 def initial(assets):
@@ -33,7 +39,7 @@ def initial(assets):
     return {'base':base,'layers':[],'transitions':[],'media':{'source':version(assets['source'])}}
 
 def used(state):
-    return {x for p in state['base']['pieces'] for x in (p['asset'],p['audio']) if x} | {x['asset'] for x in state['layers'] if x['kind'] not in ('sfx','tracked','editorial')}
+    return {x for p in state['base']['pieces'] for x in (p['asset'],p['audio']) if x} | {x['asset'] for x in state['layers'] if x['kind'] not in ('sfx','tracked','editorial','title')}
 
 def validate(state,assets,*,check_versions=True):
     base=state['base']; total=integer(base['frames'],1,tl.MAX_FRAMES)
@@ -41,8 +47,11 @@ def validate(state,assets,*,check_versions=True):
     if len(state['layers'])>MAX_LAYERS or len(state['transitions'])>32:raise ValueError('Too many layers or transitions')
     def bounds(asset,start,n,kind):
         if asset not in assets or not assets[asset].get(kind):raise ValueError(f'Missing or incompatible asset: {asset}')
-        integer(start,0,tl.MAX_FRAMES);integer(n,1,tl.MAX_FRAMES)
-        if start+n>tl.duration_frames(assets[asset]['duration']):raise ValueError('Media range exceeds available footage')
+        # Timeline length and source seek range are independent clocks.
+        integer(n,1,tl.MAX_FRAMES)
+        source_frames=min(MAX_SOURCE_FRAMES,tl.duration_frames(assets[asset]['duration']))
+        integer(start,0,source_frames-1)
+        if start+n>source_frames:raise ValueError('Media range exceeds available footage or 24-hour source budget')
         if 'approved_range' in assets[asset]:
             lo,hi=assets[asset]['approved_range']
             if start<lo or start+n>hi:raise ValueError('Media range exceeds reviewed footage interval')
@@ -56,19 +65,26 @@ def validate(state,assets,*,check_versions=True):
         if x['kind']=='visual':
             bounds(x['asset'],x['offset'],n,'has_video');integer(x['fade'],0,n//2)
             fi=integer(x.get('fade_in',x['fade']),0,n);integer(x.get('fade_out',x['fade']),0,n-fi)
+            if 'camera' in x:cine.camera(x['camera'],tl.duration_frames(assets[x['asset']]['duration']))
+            if 'effects' in x:
+                effects.validate(x['effects'],tl.duration_frames(assets[x['asset']]['duration']))
+                if n>effects.MAX_EFFECT_FRAMES:raise ValueError('Picture finishing is limited to 60 seconds per layer')
+        elif x['kind']=='title':
+            cine.title(x['title']);fi=integer(x.get('fade_in',0),0,n);integer(x.get('fade_out',0),0,n-fi)
         elif x['kind']=='tracked':
             tracked.validate(state,x)
         elif x['kind']=='participant':
             live.validate(state,x,assets)
         elif x['kind']=='editorial':
             editorial.validate(state,x)
-        elif x['kind']=='music':
+        elif x['kind'] in ('music','stem'):
             bounds(x['asset'],x['offset'],n,'has_audio');gain(x['gain']);integer(x['fade_in'],0,n);integer(x['fade_out'],0,n-x['fade_in'])
-            if type(x['duck']) is not bool:raise ValueError('Duck must be boolean')
+            if type(x['duck']) is not bool or (x['kind']=='stem' and x['duck']):raise ValueError('Invalid duck setting')
         elif x['kind']=='sfx':
             if x['effect'] not in SFX:raise ValueError('Unsupported effect')
             gain(x['gain']);integer(x.get('offset',0),0,tl.MAX_FRAMES-n)
         else:raise ValueError('Unknown track kind')
+    if sum(x['length'] for x in state['layers'] if x['kind']=='visual' and 'effects' in x)>3600:raise ValueError('Picture finishing budget: 120 combined seconds')
     participants=[x for x in state['layers'] if x['kind']=='participant']
     if len(participants)>4 or sum(x['length'] for x in participants)>720:raise ValueError('Live participant budget: four layers and 24 combined seconds')
     editorial_layers=[x for x in state['layers'] if x['kind']=='editorial']
@@ -108,6 +124,12 @@ def apply(state,action,assets):
     elif kind=='ripple':
         from studio_sequence_ripple import ripple
         s=ripple(s,action['instruction'],assets)
+    elif kind in ('assemble-picture','stem-assembly'):
+        if kind=='stem-assembly':
+            from studio_stem_direction import verify_versions
+            verify_versions(assets,action['versions'],action['edits'])
+        from studio_cinematic_assembly import assemble
+        s['base']=assemble(s['base'],s['layers'],s['transitions'],assets,action['edits'],max_pieces=tl.MAX_PIECES)
     elif kind=='base':
         # Avoid silent movement of separately timed layers. Visual-only replacement
         # can preserve the clock, but rebuilding a base is an explicit operation.
@@ -116,11 +138,16 @@ def apply(state,action,assets):
     elif kind=='put':
         x=action['layer']; typ=x['kind']
         common={'id':x['id'],'kind':typ,'at':x['at'],'length':x['length']}
-        if typ=='visual': row={**common,'asset':x['asset'],'offset':x.get('offset',0),'fade':x.get('fade',0),**{k:x[k] for k in ('fade_in','fade_out') if k in x}}
+        if typ=='visual':
+            row={**common,'asset':x['asset'],'offset':x.get('offset',0),'fade':x.get('fade',0),**{k:x[k] for k in ('fade_in','fade_out') if k in x}}
+            if 'camera' in x:row['camera']=cine.camera(x['camera'],tl.duration_frames(assets[x['asset']]['duration']))
+            if 'effects' in x:row['effects']=effects.validate(x['effects'],tl.duration_frames(assets[x['asset']]['duration']))
+            # Camera keys belong to the source clock, so ripple edits retain them.
+        elif typ=='title': row={**common,'title':cine.title(x['title']),'fade_in':x.get('fade_in',0),'fade_out':x.get('fade_out',0)}
         elif typ=='tracked': row={**common,**tracked.config(x)}
         elif typ=='participant': row={**common,**live.config(x)}
         elif typ=='editorial': row={**common,**editorial.config(x)}
-        elif typ=='music': row={**common,'asset':x['asset'],'offset':x.get('offset',0),'gain':x.get('gain',.15),'fade_in':x.get('fade_in',0),'fade_out':x.get('fade_out',0),'duck':x.get('duck',True)}
+        elif typ in ('music','stem'): row={**common,'asset':x['asset'],'offset':x.get('offset',0),'gain':x.get('gain',.15),'fade_in':x.get('fade_in',0),'fade_out':x.get('fade_out',0),'duck':x.get('duck',True) if typ=='music' else False}
         elif typ=='sfx': row={**common,'effect':x['effect'],'gain':x.get('gain',.12),'offset':x.get('offset',0)}
         else:raise ValueError('Unknown track kind')
         found=next((i for i,v in enumerate(s['layers']) if v['id']==row['id']),None)
@@ -141,7 +168,7 @@ class Store:
     def __init__(self,folder,assets):self.path=Path(folder)/'sequence-v3.json';self.assets=assets
     def _load(self):
         if self.path.exists():
-            if self.path.is_symlink() or self.path.stat().st_size>4_000_000:raise ValueError('Invalid sequence storage')
+            if self.path.is_symlink() or self.path.stat().st_size>STORE_LIMIT:raise ValueError('Invalid sequence storage')
             d=json.loads(self.path.read_text(encoding='utf-8'))
             if d.get('schema')!=SCHEMA:raise ValueError('Unsupported sequence schema')
             return d
@@ -149,17 +176,25 @@ class Store:
         self._write(d)
         return d
     def _write(self,d):
+        # Do not publish a project that its own loader will refuse to open.
+        # Keep the nearest undo/redo entries, pruning oldest only as required.
+        def encode():return json.dumps(d,ensure_ascii=False,allow_nan=False,separators=(',',':')).encode('utf-8')
+        payload=encode()
+        while len(payload)>STORE_LIMIT:
+            history=max(('undo','redo'),key=lambda k:len(d[k]))
+            if not d[history]:raise ValueError('Current sequence exceeds storage budget; previous project preserved')
+            d[history].pop(0);d['history_limited']=True;payload=encode()
         fd,tmp=tempfile.mkstemp(prefix='.sequence-',dir=self.path.parent)
         try:
-            with os.fdopen(fd,'w',encoding='utf-8') as f:json.dump(d,f,ensure_ascii=False,allow_nan=False);f.flush();os.fsync(f.fileno())
+            with os.fdopen(fd,'wb') as f:f.write(payload);f.flush();os.fsync(f.fileno())
             os.replace(tmp,self.path)
         finally:Path(tmp).unlink(missing_ok=True)
     def view(self,d):
         # Paths are internal and not exposed to the browser.
         s=copy.deepcopy(d['state']);s.pop('media',None)
         try:validate(d['state'],self.assets);error=''
-        except ValueError as e:error=str(e)
-        return {'revision':d['revision'],'state':s,'can_undo':bool(d['undo']),'can_redo':bool(d['redo']),'media_error':error}
+        except (ValueError,OSError) as e:error=str(e)
+        return {'revision':d['revision'],'state':s,'can_undo':bool(d['undo']),'can_redo':bool(d['redo']),'media_error':error,**({'history_limited':True} if d.get('history_limited') else {})}
     def get(self):
         with LOCK:return self.view(self._load())
     def snapshot(self,revision):

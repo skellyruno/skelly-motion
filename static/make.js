@@ -16,7 +16,7 @@ const AUDIO_ACCEPT = 'audio/*,video/*,.mp3,.wav,.m4a,.aac,.flac,.ogg,.opus,.mp4,
 const IMG_ACCEPT = 'image/png,image/jpeg,.png,.jpg,.jpeg';
 const VIDEO_ACCEPT = 'video/*,.mp4,.mov,.mkv,.webm,.m4v';
 
-const MV_DIRECTIONS = [['original','Original'],['golden','Golden Hour Cinema'],['noir','Underground Noir'],['clean','Clean Performance'],['kinetic','Kinetic Performance'],['emerald','Emerald Grunge'],['daylight','Daylight Narrative'],['signature','Skelly Signature (motion beta)'],['monochrome','Monochrome Street'],['ritual','Ritual Cinema']];
+const MV_DIRECTIONS = [['original','Original'],['golden','Golden Hour Cinema'],['noir','Underground Noir'],['clean','Clean Performance'],['kinetic','Kinetic Performance'],['emerald','Emerald Grunge'],['daylight','Daylight Narrative'],['signature','Skelly Signature (motion beta)'],['monochrome','Monochrome Street'],['ritual','Ritual Cinema'],['rural','Rural Nightmare']];
 const MV_OVERRIDES = [['auto','Follow blended direction'],['off','Off'],...MV_DIRECTIONS];
 const MV_SECTIONS=[['auto','Follow main mix'],...MV_DIRECTIONS];
 const MV_MARK=[['off','Off'],['card','Black emblem card'],['dissolve','Dissolve over footage'],['reveal','Emblem reveal']];
@@ -26,7 +26,7 @@ const TABS = [
     fields: [
       { name: 'song', label: 'Song', type: 'file', accept: AUDIO_ACCEPT, required: true, wide: true },
       { name: 'clips', label: 'Footage (1 to 12 video clips)', type: 'file', accept: VIDEO_ACCEPT, multiple: true, required: true, wide: true },
-      { name: 'direction', label: 'Primary direction', type: 'select', value: 'original', options: MV_DIRECTIONS },
+      { name: 'direction', label: 'Primary direction', type: 'select', value: 'original', options: MV_DIRECTIONS, hint: 'Rural Nightmare: recurring red / neutral / cyan palette, restrained musical echoes, long closing hold. Choose emblem bookends separately.' },
       { name: 'direction_secondary', label: 'Blend with', type: 'select', value: 'original', options: MV_DIRECTIONS },
       { name: 'direction_blend', label: 'Direction mix', type: 'range', min: 0, max: 100, value: 0, wide: true },
       { name: 'intensity', label: 'Cut speed', type: 'select', value: 'auto', options: [['auto','Follow blended direction'],['calm', 'Calm (every 4 to 8 beats)'], ['medium', 'Medium'], ['hype', 'Hype (every 1 to 2 beats)']] },
@@ -44,11 +44,12 @@ const TABS = [
       { name: 'emblem_opening', label: 'Intro', type: 'select', value: 'off', options: [...MV_MARK,['late_reveal','Delayed musical reveal']] },
       { name: 'emblem_accents', label: 'Musical punctuation', type: 'select', value: 'off', options: [['off','Off'],['overlay','Soft overlay'],['insert','Short signature insert']] },
       { name: 'emblem_ending', label: 'Outro', type: 'select', value: 'off', options: MV_MARK },
-      { name: 'emblem_ink', label: 'Artwork color', type: 'select', value: 'white', options: [['white','Monochrome white'],['original','Original Skelly green'],['alternate','Alternate green / white'],['green','Solid emerald'],['red','Solid crimson'],['gold','Solid gold'],['custom','Custom hex color']] },
+      { name: 'emblem_ink', label: 'Artwork color', type: 'select', value: 'white', options: [['white','Monochrome white'],['original','Original Skelly green'],['alternate','Alternate green / white'],['chrome_crimson','Metallic → white / crimson'],['green','Solid emerald'],['red','Solid crimson'],['gold','Solid gold'],['custom','Custom hex color']] },
       { name: 'emblem_hex', label: 'Custom color (#RRGGBB)', type: 'text', max: 7, value: '#67bd44', showIf: {emblem_ink:'custom'} },
       { name: 'emblem_assets', label: 'Custom emblems (up to 4 PNGs)', type: 'file', accept: 'image/png', multiple: true, wide: true, hint: 'Optional. Rotate artwork between signature events.' },
       { name: 'emblem_ending_seconds', label: 'Closing emblem duration', type: 'select', value: '1.2', options: [['1.2','1.2 seconds'],['2','2 seconds'],['3','3 seconds'],['5','5 seconds']] },
       { name: 'emblem_size', label: 'Emblem size', type: 'select', value: 'medium', options: [['small','Small'],['medium','Medium'],['large','Large']] },
+      { name: 'lyrics_lrc', label: 'Timed lyrics (optional LRC)', type: 'textarea', wide: true, max: 80000, remember: false, hint: 'One line per timestamp, e.g. [00:12.40]into the *dark*. Asterisks mark crimson emphasis. Blank timed lines clear captions; line ends are estimated. Review your timing.' },
       ASPECT, RES,
       { name: 'title', label: 'Song title (optional)', type: 'text', max: 70 }, { name: 'artist', label: 'Artist (optional)', type: 'text', max: 60 },
       WATERMARK, ENDCARD] },
@@ -297,7 +298,7 @@ function remember(tab) {
     for (const k of Object.keys(kindAccepts)) if (fitsKind(tab, k)) m.kindTab[k] = tab.id;
     for (const field of tab.fields) {
       const node = state.inputs.get(field.name);
-      if (!node || !node.ctl || field.type === 'file' || field.type === 'checks') continue;
+      if (!node || !node.ctl || field.remember === false || field.type === 'file' || field.type === 'checks') continue;
       saved[field.name] = field.type === 'check' ? !!node.ctl.checked : String(node.ctl.value ?? '').slice(0, 400);
     }
     m.values[tab.id] = saved;
@@ -307,7 +308,7 @@ function restore(tab) {
   const saved = (memLoad().values || {})[tab.id]; if (!saved || typeof saved !== 'object') return;
   for (const field of tab.fields) {
     const node = state.inputs.get(field.name); const v = saved[field.name];
-    if (!node || !node.ctl || v === undefined || field.type === 'file' || field.type === 'checks') continue;
+    if (!node || !node.ctl || v === undefined || field.remember === false || field.type === 'file' || field.type === 'checks') continue;
     if (field.type === 'check') { if (typeof v === 'boolean') node.ctl.checked = v; continue; }
     if (field.type === 'select' && !field.options.some(([value]) => value === v)) continue;
     node.ctl.value = String(v);
@@ -337,7 +338,7 @@ function fieldNode(field) {
     wrap.append(el('span', {text:field.label}),input,output);
     wrap.ctl=input;wrap.sync=()=>{const v=Number(input.value);output.textContent=(100-v)+'% primary  /  '+v+'% secondary';};input.addEventListener('input',wrap.sync);wrap.sync();return wrap;
   } else if (field.type === 'textarea') {
-    input = el('textarea', { name: field.name, rows: '5', maxlength: '1200' }); input.value = field.value || '';
+    input = el('textarea', { name: field.name, rows: '5', maxlength: String(field.max || 1200) }); input.value = field.value || '';
   } else if (field.type === 'check') {
     input = el('input', { type: 'checkbox', name: field.name }); input.checked = !!field.value;
   } else if (field.type === 'file') {

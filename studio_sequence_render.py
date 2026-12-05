@@ -9,10 +9,12 @@ import studio_sequence_quality as quality
 import studio_tracked_graphic as tracked
 import studio_mv_live_participant as live
 import studio_mv_live_editorial as editorial
+import studio_cinematic_layers as cine
+import studio_cinematic_effects as effects
 
-def run(args, cancel, timeout=1800):
+def run(args, cancel, timeout=1800, *, cwd=None):
     with tempfile.TemporaryFile() as err:
-        p=subprocess.Popen(['ffmpeg','-hide_banner','-nostdin','-v','error','-y',*args],stdout=subprocess.DEVNULL,stderr=err,stdin=subprocess.DEVNULL,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0) if os.name=='nt' else 0)
+        p=subprocess.Popen(['ffmpeg','-hide_banner','-nostdin','-v','error','-y',*args],stdout=subprocess.DEVNULL,stderr=err,stdin=subprocess.DEVNULL,cwd=cwd,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0) if os.name=='nt' else 0)
         try:
             end=time.monotonic()+timeout
             while p.poll() is None:
@@ -24,13 +26,13 @@ def run(args, cancel, timeout=1800):
         finally:
             if p.poll() is None:p.kill();p.wait()
 
-def render(state,assets,target,*,width=1280,height=720,cancel=lambda:None,progress=lambda n:None,encoder="cpu"):
+def render(state,assets,target,*,width=1280,height=720,cancel=lambda:None,progress=lambda n:None,encoder="cpu",caption_ass=None):
     seq.validate(state,assets);total=state['base']['frames'];seconds=total/30; samples=total*1600
-    target=Path(target)
+    target=Path(target).resolve()
     def media(key):return str(Path(assets[key]['path']).resolve())
     with tempfile.TemporaryDirectory(prefix='sequence-',dir=target.parent) as tmp:
         tmp=Path(tmp);base=tmp/'base.mp4'
-        prepared=quality.picture_copy_source(state,assets,width,height)
+        prepared=None if caption_ass else quality.picture_copy_source(state,assets,width,height)
         copy_picture=prepared is not None
         if copy_picture:base=prepared;progress(65)
         else:tl.render(state['base'],assets,base,width=width,height=height,check_cancel=cancel,progress=lambda n,t:progress(round(65*n/t)))
@@ -40,10 +42,22 @@ def render(state,assets,target,*,width=1280,height=720,cancel=lambda:None,progre
         ordered=sorted(state['layers'],key=lambda x:x['kind']!='participant')
         for i,x in enumerate(ordered):
             n=x['length'];at=x['at'];dur=n/30;label=f'l{i}'
-            if x['kind']=='visual':
-                args+=['-ss',f"{x['offset']/30:.9f}",'-i',media(x['asset'])]
-                f=f'[{idx}:v]fps=30,scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuva420p,trim=end_frame={n},setpts=PTS-STARTPTS'
-                fi=x.get('fade_in',x['fade']);fo=x.get('fade_out',x['fade'])
+            if x['kind'] in ('visual','title'):
+                if x['kind']=='title':
+                    plate=tmp/f'title-{i}.png';cine.title_plate(x['title'],width,height,plate)
+                    args+=['-loop','1','-framerate','30','-t',f'{dur:.9f}','-i',str(plate)]
+                    f=f'[{idx}:v]fps=30,format=rgba,trim=end_frame={n},setpts=PTS-STARTPTS'
+                    fi=x.get('fade_in',0);fo=x.get('fade_out',0)
+                else:
+                    args+=['-ss',f"{x['offset']/30:.9f}",'-i',media(x['asset'])]
+                    geometry=cine.camera_filter(x['camera'],x['offset'],width,height) if 'camera' in x else f'scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1'
+                    f=f'[{idx}:v]fps=30,{geometry},format=yuva420p,trim=end_frame={n},setpts=PTS-STARTPTS'
+                    if 'effects' in x:
+                        finishing=effects.graph(x['effects'],x['offset'],n,width,height,i,tl.duration_frames(assets[x['asset']]['duration']))
+                        if finishing:
+                            incoming,parts,outgoing=finishing
+                            filters.append(f+f'[{incoming}]');filters.extend(parts);f=f'[{outgoing}]null'
+                    fi=x.get('fade_in',x['fade']);fo=x.get('fade_out',x['fade'])
                 if fi:f+=f',fade=t=in:s=0:n={fi}:alpha=1'
                 if fo:f+=f',fade=t=out:s={n-fo}:n={fo}:alpha=1'
                 filters.append(f+f',setpts=PTS+{at}/30/TB[{label}]')
@@ -67,7 +81,7 @@ def render(state,assets,target,*,width=1280,height=720,cancel=lambda:None,progre
                 filters.append(f'[{idx}:v]format=rgba,trim=end_frame={n},setpts=PTS-STARTPTS+{at}/30/TB[{label}]')
                 filters.append(f'[{video}][{label}]overlay=eof_action=pass:repeatlast=0:enable=gte(t\\,{at}/30)*lt(t\\,{at+n}/30)[v{i+1}]');video=f'v{i+1}'
             else:
-                if x['kind']=='music':args+=['-ss',f"{x['offset']/30:.9f}",'-i',media(x['asset'])]
+                if x['kind'] in ('music','stem'):args+=['-ss',f"{x['offset']/30:.9f}",'-i',media(x['asset'])]
                 else:
                     path=tmp/f'sfx-{i}.wav';a=array.array('h',edit.synth_sfx(x['effect']))
                     if sys.byteorder=='big':a.byteswap()
@@ -76,7 +90,7 @@ def render(state,assets,target,*,width=1280,height=720,cancel=lambda:None,progre
                 f=f'[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,asetpts=N/SR/TB,apad'
                 if x['kind']=='sfx' and x.get('offset',0):f+=f',atrim=start_sample={x["offset"]*1600},asetpts=N/SR/TB'
                 f+=f',atrim=end_sample={n*1600},volume={x["gain"]:.6f}'
-                if x['kind']=='music':
+                if x['kind'] in ('music','stem'):
                     if x['fade_in']:f+=f",afade=t=in:ss=0:ns={x['fade_in']*1600}"
                     if x['fade_out']:f+=f",afade=t=out:ss={(n-x['fade_out'])*1600}:ns={x['fade_out']*1600}"
                 f+=f',adelay={at*1600}S:all=1,apad,atrim=end_sample={samples}[{label}]';filters.append(f)
@@ -94,6 +108,10 @@ def render(state,assets,target,*,width=1280,height=720,cancel=lambda:None,progre
             filters.append(f'[{bed}][key]sidechaincompress=threshold=0.025:ratio=5:attack=20:release=250[ducked]');audio.append('ducked')
         mix=[voice]+audio
         filters.append(''.join(f'[{x}]' for x in mix)+f'amix=inputs={len(mix)}:normalize=0,alimiter=limit=0.95:level=0:latency=1,aresample=48000,apad,atrim=end_sample={samples},asetpts=N/SR/TB[aout]')
+        if caption_ass:
+            if not isinstance(caption_ass,str) or len(caption_ass)>4_000_000:raise ValueError('Invalid internal caption payload')
+            (tmp/'captions.ass').write_text(caption_ass,encoding='utf-8')
+            filters.append(f'[{video}]ass=filename=captions.ass[captioned]');video='captioned'
         if copy_picture:filters.pop(0)
         else:filters.append(f'[{video}]format=yuv420p,trim=end_frame={total},settb=1/30,setpts=N[vout]')
         out=tmp/'result.mp4';graph=tmp/'graph.txt';graph.write_text(';'.join(filters),encoding='utf-8')
@@ -106,7 +124,7 @@ def render(state,assets,target,*,width=1280,height=720,cancel=lambda:None,progre
         cpu_args=['-c:v','libx264','-crf','18','-preset','veryfast','-threads','2']
         def encode(codec):
             opts=cpu_args if codec=='libx264' else perf.encode_args(codec,'quality',width,height,2)
-            run([*args,'-filter_complex_threads','1',*edit.graph_file_args(str(graph)),'-map','[vout]','-map','[aout]',*opts,'-c:a','aac','-b:a','192k','-r','30','-fps_mode','cfr','-video_track_timescale','30000','-movflags','+faststart',str(out)],cancel)
+            run([*args,'-filter_complex_threads','1',*edit.graph_file_args(str(graph)),'-map','[vout]','-map','[aout]',*opts,'-c:a','aac','-b:a','192k','-r','30','-fps_mode','cfr','-video_track_timescale','30000','-movflags','+faststart',str(out)],cancel,**({'cwd':tmp} if caption_ass else {}))
         try:
             if copy_picture:
                 selected='copy'

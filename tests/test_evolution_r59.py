@@ -97,3 +97,16 @@ def test_signature_has_distinct_no_model_grade():
     x=a.frame(f,None,10);y=b.frame(f,None,10)
     assert np.mean(np.abs(x.astype(np.float32)-y))>1
     assert a.report()['matte_frames']==b.report()['matte_frames']==0
+
+
+def test_r62_adaptive_review_and_relative_depth(tmp_path,monkeypatch):
+    monkeypatch.delenv('SKELLYMOTION_PERFORMER_MODELS',raising=False)
+    monkeypatch.delenv('SKELLYMOTION_DEPTH_MODELS',raising=False)
+    a=fixture(tmp_path);out=tmp_path/'adaptive.mp4'
+    class DepthFixture:
+        def infer(self,f):
+            h,w=f.shape[:2];return np.tile(np.linspace(0,1,w,dtype=np.float32),(h,1))
+    rows=render_variants(a['source']['path'],0,24,[({'mode':'skelly_signature','subject':False,'adaptive_finish':True,'relative_depth':True},out)],160,90,depth_model=DepthFixture())
+    r=rows[0];assert r['relative_depth_frames']==24 and r['technical_review']['frames']==24 and 0<r['mean_effect_budget']<=1
+    assert out.is_file()
+    with pytest.raises(ValueError):config({'mode':'skelly_signature','relative_depth':'yes'})

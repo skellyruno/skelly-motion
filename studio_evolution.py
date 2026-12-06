@@ -9,6 +9,7 @@ import cv2 as cv
 import numpy as np
 from studio_media_probe import stamp, canonical_pts
 import studio_signature_finish as finish
+import studio_adaptive_finish as adaptive
 
 ACTIVE_MODES={'nocturnal_ritual','liquid_chrome','liminal_echo','skelly_signature'}
 MODES=ACTIVE_MODES|{'violet_editorial'}
@@ -29,7 +30,7 @@ def config(layer):
     if min(x,y)<0 or min(w,h)<.1 or x+w>1.000001 or y+h>1.000001:raise ValueError('Invalid subject region')
     result=dict(mode=mode,delay_frames=8,strength=float(strength),seed=seed,heading=title,subject=subject,region=list(region))
     if 'palette' in layer or mode=='skelly_signature':result['palette']=palette
-    for key in ('music_sync','original_emblem','restore_detail'):
+    for key in ('music_sync','original_emblem','restore_detail','adaptive_finish','relative_depth'):
         if key in layer:
             if type(layer[key]) is not bool:raise ValueError('Invalid direction finishing switch')
             result[key]=layer[key]
@@ -122,6 +123,7 @@ class Direction:
         self.previous=None;self.mask_frames=0;self.last_luma=None;self.large_steps=0;self.detail=[]
         self.title_cache={}
         self.peaks=tuple(peaks);self.audio_evidence=audio_evidence;self.emblem=emblem;self.opening_allowed=opening_allowed;self.emblem_side={};self.emblem_frames=0
+        self.review=adaptive.ShotReview();self.depth_frames=0;self.depth_evidence='not requested';self.budget_sum=0.
 
     def title(self,frame,heading,sub,t,light=False):
         if not heading:return frame
@@ -140,9 +142,15 @@ class Direction:
             rgba=np.array(im);self.title_cache[key]=(rgba[:,:,:3][:,:,::-1].astype(np.float32)/255,rgba[:,:,3:4].astype(np.float32)/255)
         rgb,alpha=self.title_cache[key];return _mix(frame,rgb,alpha*t)
 
-    def frame(self,frame,matte,i):
+    def frame(self,frame,matte,i,*,depth=None,cleaned=None):
         h,w=self.h,self.w;mode=self.cfg['mode'];s=self.cfg['strength'];p=i/max(1,self.n-1);t=i/30
-        clean=finish.restore(frame) if self.cfg.get('restore_detail') else cv.GaussianBlur(frame,(3,3),.55);f=clean.astype(np.float32)/255;lum=f@np.array([.0722,.7152,.2126],np.float32)
+        clean=cleaned if cleaned is not None else (finish.restore(frame) if self.cfg.get('restore_detail') else cv.GaussianBlur(frame,(3,3),.55));f=clean.astype(np.float32)/255;lum=f@np.array([.0722,.7152,.2126],np.float32)
+        decision=self.review.observe(frame,matte)
+        budget=decision['budget'] if self.cfg.get('adaptive_finish') else 1.
+        self.budget_sum+=budget
+        if self.cfg.get('adaptive_finish') and (decision['cut'] or decision['uncertain']):
+            self.history.clear();self.center[:]=.5;self.last_luma=None
+            if decision['uncertain']:matte=None
         a=np.zeros((h,w),np.float32) if matte is None else matte;good=.003<float((a>.5).mean())<.68
         if good:
             self.mask_frames+=1;mass=float(a.sum());xy=np.array([(a*self.x).sum()/mass,(a*self.y).sum()/mass]);self.center=.87*self.center+.13*xy
@@ -157,6 +165,9 @@ class Direction:
         if self.cfg.get('music_sync') and self.peaks:
             accent=finish.envelope(i,self.peaks,18)
             metal_accent=finish.envelope(i,self.peaks[1::2][:2],8)
+        accent*=budget;metal_accent*=budget
+        # A shared effect budget prevents simultaneous strong echo and metal accents.
+        if self.cfg.get('adaptive_finish') and mode=='skelly_signature':metal_accent*=1-.70*accent
         if mode=='violet_editorial':
             lift=np.power(f,.62);gray=lift@np.array([.0722,.7152,.2126],np.float32)
             tint=np.stack((gray*1.15+.042,gray*.84+.012,gray*1.04+.025),-1)
@@ -187,6 +198,9 @@ class Direction:
             cloud=cv.resize(np.roll(self.cloud,round(t*1.3),axis=1),(w,h),interpolation=cv.INTER_LINEAR)
             fog=np.clip((cloud-.27)*1.35,0,.75)*np.exp(-((self.y-.68)/.26)**2)*spot*(.36+.53*accent)*s
             behind=fog*(1-a);front=fog*.09
+            far=adaptive.depth_light(depth,a) if self.cfg.get('relative_depth') else None
+            if far is not None:
+                behind*=.35+.65*far;front*=.5;self.depth_frames+=1
             out=_mix(out,np.array([.24,.34,.44],np.float32),behind[...,None]);out=_mix(out,np.array([.19,.27,.31],np.float32),front[...,None])
             emerald=np.exp(-(((self.x-(cx+.22))/.18)**2+((self.y-.47)/.38)**2))*(1-a)
             out+=emerald[...,None]*palette*.15*accent*s
@@ -261,13 +275,15 @@ class Direction:
         if self.last_luma is not None and abs(mean-self.last_luma)>.10:
             self.large_steps+=1;limit=self.last_luma+float(np.clip(mean-self.last_luma,-.10,.10));out*=max(.1,limit)/max(.1,mean);mean=limit
         self.last_luma=mean
-        return np.uint8(np.clip(out*255+.5,0,255))
+        result=np.uint8(np.clip(out*255+.5,0,255))
+        self.review.inspect(result)
+        return result
 
     def report(self):
-        return dict(mode=self.cfg['mode'],frames=self.n,matte_frames=self.mask_frames,detail_score=round(float(np.mean(self.detail)),4) if self.detail else 0.,exposure_corrections=self.large_steps,music_evidence=self.audio_evidence,accent_frames=list(self.peaks),original_emblem_frames=self.emblem_frames,scope='Local picture composite; lighting and haze are artistic 2D effects, not reconstructed scene radiometry')
+        return dict(mode=self.cfg['mode'],frames=self.n,matte_frames=self.mask_frames,detail_score=round(float(np.mean(self.detail)),4) if self.detail else 0.,exposure_corrections=self.large_steps,music_evidence=self.audio_evidence,accent_frames=list(self.peaks),original_emblem_frames=self.emblem_frames,technical_review=self.review.report(),mean_effect_budget=round(self.budget_sum/max(1,self.review.frames),4),relative_depth_frames=self.depth_frames,relative_depth_evidence=self.depth_evidence,scope='Local picture composite; lighting and haze are artistic 2D effects, not reconstructed scene radiometry')
 
 
-def render_variants(base,at,n,outputs,w,h,*,cancel=lambda:None,model=None):
+def render_variants(base,at,n,outputs,w,h,*,cancel=lambda:None,model=None,depth_model=None):
     """One canonical decode and shared mask inference across reviewed alternatives."""
     if type(at) is not int or at<0 or type(n) is not int or not 24<=n<=MAX_FRAMES or any(type(v) is not int or v%2 or not 32<=v<=1920 for v in (w,h)) or not 1<=len(outputs)<=4:raise ValueError('Invalid evolution shot budget')
     base=Path(base);version=stamp(base);configs=[config(c) for c,_ in outputs];targets=[Path(p).absolute() for _,p in outputs]
@@ -281,7 +297,18 @@ def render_variants(base,at,n,outputs,w,h,*,cancel=lambda:None,model=None):
     needs_music=any(c.get('music_sync') or c.get('original_emblem') for c in configs)
     peaks,evidence=finish.analyze(base,at,n,cancel) if needs_music else ([], 'not requested')
     art=finish.load_original() if any(c.get('original_emblem') for c in configs) else None
+    want_depth=any(c.get('relative_depth') and c['mode'] in ('nocturnal_ritual','skelly_signature') for c in configs)
+    depth_tracker=None;depth_evidence='not requested'
+    if want_depth:
+        depth_evidence='optional model unavailable; 2D atmosphere fallback'
+        if n>180:depth_evidence='shot exceeds 6-second relative-depth budget; 2D atmosphere fallback'
+        elif depth_model is not None or os.environ.get('SKELLYMOTION_DEPTH_MODELS'):
+            from studio_scene_depth import RelativeDepth,TemporalDepth
+            depth_tracker=TemporalDepth(depth_model if depth_model is not None else RelativeDepth(),max_side=320)
+            depth_evidence='relative inverse depth, not metric geometry'
     engines=[Direction(c,w,h,n,peaks=peaks if c.get('music_sync') or c.get('original_emblem') else (),audio_evidence=evidence if c.get('music_sync') or c.get('original_emblem') else 'not requested',emblem=art if c.get('original_emblem') else None,opening_allowed=at==0) for c in configs];procs=[];paths=[];logs=[];cap=cv.VideoCapture(str(base))
+    for c,e in zip(configs,engines):
+        if c.get('relative_depth') and c['mode'] in ('nocturnal_ritual','skelly_signature'):e.depth_evidence=depth_evidence
     try:
         if not cap.isOpened() or abs(cap.get(cv.CAP_PROP_FPS)-30)>.001 or not cap.set(cv.CAP_PROP_POS_FRAMES,at) or round(cap.get(cv.CAP_PROP_POS_FRAMES))!=at:raise ValueError('Evolution needs normalized 30fps footage')
         with tempfile.TemporaryDirectory(prefix='evolution-',dir=targets[0].parent) as tmp:
@@ -293,7 +320,19 @@ def render_variants(base,at,n,outputs,w,h,*,cancel=lambda:None,model=None):
                 if not ok:raise ValueError('Evolution source ended early')
                 if f.shape[:2]!=(h,w):f=cv.resize(f,(w,h),interpolation=cv.INTER_AREA)
                 matte=tracker.update(f) if tracker else None
-                for c,e,p in zip(configs,engines,procs):p.stdin.write(e.frame(f,matte if c['subject'] else None,i).tobytes())
+                depth=None
+                if depth_tracker is not None:
+                    try:depth,_=depth_tracker.update(f)
+                    except (ValueError,RuntimeError):
+                        depth_tracker.reset()
+                        for c,e in zip(configs,engines):
+                            if c.get('relative_depth'):e.depth_evidence='relative depth with rejected frames; 2D fallback'
+                # Shared preprocessing: one blur or restoration per source frame, not per variant.
+                cleaned={}
+                for c,e,p in zip(configs,engines,procs):
+                    key=c.get('restore_detail',False)
+                    if key not in cleaned:cleaned[key]=finish.restore(f) if key else cv.GaussianBlur(f,(3,3),.55)
+                    p.stdin.write(e.frame(f,matte if c['subject'] else None,i,depth=depth if c.get('relative_depth') else None,cleaned=cleaned[key]).tobytes())
             for p in procs:p.stdin.close()
             for p in procs:
                 if p.wait(timeout=120):raise RuntimeError('Evolution picture encode failed')

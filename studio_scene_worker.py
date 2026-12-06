@@ -95,8 +95,12 @@ def _retire():
         _timer.cancel()
         _timer = None
     if _worker is not None:
-        worker, _worker = _worker, None
-        worker.close()
+        worker = _worker
+        try:
+            worker.close()
+        finally:
+            # Publish retirement only after process cleanup completes.
+            _worker = None
 
 
 def _idle(generation):

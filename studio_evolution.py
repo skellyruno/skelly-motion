@@ -9,21 +9,26 @@ import cv2 as cv
 import numpy as np
 from studio_media_probe import stamp, canonical_pts
 
-MODES={'violet_editorial','nocturnal_ritual','liquid_chrome','liminal_echo'}
-LABELS={'violet_editorial':'VIOLET EDITORIAL','nocturnal_ritual':'NOCTURNAL RITUAL','liquid_chrome':'LIQUID CHROME','liminal_echo':'LIMINAL ECHO'}
+ACTIVE_MODES={'nocturnal_ritual','liquid_chrome','liminal_echo','skelly_signature'}
+MODES=ACTIVE_MODES|{'violet_editorial'}
+PALETTES={'green':(.10,.86,.27),'violet':(.72,.20,.56),'white':(.82,.87,.86),'amber':(.16,.44,.79),'red':(.13,.20,.82)}
+LABELS={'violet_editorial':'VIOLET EDITORIAL','nocturnal_ritual':'NOCTURNAL RITUAL','liquid_chrome':'LIQUID CHROME','liminal_echo':'LIMINAL HORROR','skelly_signature':'SKELLY SIGNATURE'}
 MAX_FRAMES=900
 
 def config(layer):
     mode=layer.get('mode');strength=layer.get('strength',.75);seed=layer.get('seed',59)
     title=layer.get('heading','');subject=layer.get('subject',True)
-    region=layer.get('region',[.0,.0,1.,1.])
+    region=layer.get('region',[.0,.0,1.,1.]);palette=layer.get('palette','green')
+    if not isinstance(palette,str) or palette not in PALETTES:raise ValueError('Invalid direction palette')
     if mode not in MODES or type(strength) not in (int,float) or not math.isfinite(strength) or not .15<=strength<=1:raise ValueError('Invalid cinematic direction')
     if type(seed) is not int or not 0<=seed<=999999 or type(subject) is not bool:raise ValueError('Invalid direction controls')
     if not isinstance(title,str) or len(title)>48 or any(ord(c)<32 for c in title):raise ValueError('Invalid editorial heading')
     if not isinstance(region,(list,tuple)) or len(region)!=4 or any(type(v) not in (int,float) or not math.isfinite(v) for v in region):raise ValueError('Invalid subject region')
     x,y,w,h=region
     if min(x,y)<0 or min(w,h)<.1 or x+w>1.000001 or y+h>1.000001:raise ValueError('Invalid subject region')
-    return dict(mode=mode,delay_frames=8,strength=float(strength),seed=seed,heading=title,subject=subject,region=list(region))
+    result=dict(mode=mode,delay_frames=8,strength=float(strength),seed=seed,heading=title,subject=subject,region=list(region))
+    if 'palette' in layer or mode=='skelly_signature':result['palette']=palette
+    return result
 
 
 def ease(x):
@@ -80,7 +85,9 @@ class Matte:
             count,lab,stats,_=cv.connectedComponentsWithStats((p>.48).astype(np.uint8),8)
             ids=sorted(range(1,count),key=lambda j:int(stats[j,cv.CC_STAT_AREA]),reverse=True)
             area=float((p>.5).mean());strong=float((p>.78).mean())
-            trusted=bool(ids and .003<=area<=.68 and strong>=max(.001,.12*area) and (len(ids)==1 or stats[ids[1],cv.CC_STAT_AREA]<.45*stats[ids[0],cv.CC_STAT_AREA]))
+            competing=len(ids)>1 and stats[ids[1],cv.CC_STAT_AREA]>=.45*stats[ids[0],cv.CC_STAT_AREA]
+            trusted=bool(ids and .003<=area<=.68 and strong>=max(.001,.12*area) and not competing)
+            if competing:prior=None
             if trusted:
                 support=cv.dilate((lab==ids[0]).astype(np.uint8),np.ones((7,7),np.uint8));p*=support
                 if prior is not None:
@@ -138,6 +145,9 @@ class Direction:
         alpha=a[...,None];opening=1-ease(i/36);closing=ease((i-(self.n-42))/42)
         # Long envelopes, no repetitive on/off flashes. Preserve current source tick.
         accent=max(window(i,int(self.n*.22),int(self.n*.45)),window(i,int(self.n*.58),int(self.n*.80)))
+        palette=np.asarray(PALETTES[self.cfg.get('palette','green')],np.float32)
+        # Restrained, separated windows; no full-frame periodic flashing.
+        metal_accent=max(window(i,int(self.n*.28),int(self.n*.39),8),window(i,int(self.n*.70),int(self.n*.81),8))
         if mode=='violet_editorial':
             lift=np.power(f,.62);gray=lift@np.array([.0722,.7152,.2126],np.float32)
             tint=np.stack((gray*1.15+.042,gray*.84+.012,gray*1.04+.025),-1)
@@ -154,7 +164,7 @@ class Direction:
                 bar=max(2,round(w*.004));paper[y:y+ch,max(0,x-bar-5):max(0,x-5)]=[.48,.25,.55]
                 out=_mix(out,paper,ease(canvas*1.5))
             out=self.title(out,self.cfg['heading'],'01 / CHROMATIC STUDY',max(opening*.85,closing*.9)*(1-.55*canvas),False)
-        elif mode=='nocturnal_ritual':
+        elif mode in ('nocturnal_ritual','skelly_signature'):
             cx,cy=self.center;distance=((self.x-cx)/.31)**2+((self.y-(cy+.05))/.49)**2
             spot=np.exp(-distance);rim=np.clip(cv.dilate(a,np.ones((7,7),np.uint8))-a,0,1)
             # Preserve low-light headroom, lift localized areas rather than crushing
@@ -170,12 +180,13 @@ class Direction:
             behind=fog*(1-a);front=fog*.09
             out=_mix(out,np.array([.24,.34,.44],np.float32),behind[...,None]);out=_mix(out,np.array([.19,.27,.31],np.float32),front[...,None])
             emerald=np.exp(-(((self.x-(cx+.22))/.18)**2+((self.y-.47)/.38)**2))*(1-a)
-            out+=emerald[...,None]*np.array([.012,.12,.022],np.float32)*accent*s
+            out+=emerald[...,None]*palette*.15*accent*s
             beam=np.exp(-((self.x-cx-(self.y-.25)*.13)/(.045+.25*self.y))**2)*np.clip((.94-self.y)/.65,0,1)
             out+=beam[...,None]*(1-alpha)*np.array([.014,.030,.051],np.float32)*(.25+.55*accent)*s
-            out=self.title(out,self.cfg['heading'],'02 / AFTER DARK',max(opening,closing),False)
+            if mode=='nocturnal_ritual':out=self.title(out,self.cfg['heading'],'02 / AFTER DARK',max(opening,closing),False)
         elif mode=='liquid_chrome':
-            gray=np.power(lum,.59);cool=np.stack((gray*1.16+.015,gray*.99,gray*.91),-1);out=_mix(np.power(f,.76),cool,.77*s)
+            gray=np.power(lum,.59);cool=np.stack((gray*1.16+.015,gray*.99,gray*.91),-1);out=_mix(np.power(f,.76),cool,.30*s)
+            accent=metal_accent*.45
             if accent>.005:
                 dx=np.sin(self.y*19+t*1.8+np.sin(self.x*8-t*.7))*w*.022*accent*s
                 dy=np.cos(self.x*15-t*1.1)*h*.012*accent*s
@@ -184,23 +195,29 @@ class Direction:
                 out=_mix(out,refract,(1-alpha)*accent*.9)
                 smooth=cv.GaussianBlur(gray,(0,0),max(1.,w/180));metal=(.5+.5*np.sin(smooth*7+self.x*10-self.y*9+t*.8))**2
                 chromed=np.stack((.10+.65*metal,.09+.57*metal,.08+.52*metal),-1)
-                out=_mix(out,chromed,alpha*accent*s*.85)
+                out=_mix(out,chromed,alpha*accent*s*.58)
+                out+=palette*(1-alpha)*accent*.035
             out=self.title(out,self.cfg['heading'],'03 / REFRACTED SIGNAL',max(opening,closing),False)
-        else:
-            lift=np.power(f,.67);out=lift*np.array([1.05,1.05,.85],np.float32)*(.85+.15*(1-alpha))
+        if mode in ('liminal_echo','skelly_signature'):
+            if mode=='liminal_echo':
+                lift=np.power(f,.67);out=lift*np.array([1.05,1.05,.85],np.float32)*(.85+.15*(1-alpha))
             # Short bounded delayed matte histories, positioned independently and
             # occluded by the current subject. No full-frame delayed video.
             if self.previous is not None and cv.absdiff(cv.resize(frame,(96,54)),self.previous).mean()>40:self.history.clear()
             self.previous=cv.resize(frame,(96,54))
             if len(self.history)>=12 and accent>0:
-                for delay,shift,color in [(12,-.16,[.23,.32,.22]),(6,.13,[.34,.44,.30])]:
+                for delay,shift,color in [(12,-.16,palette*.58),(6,.13,palette*.78)]:
                     old=self.history[-delay];m=np.array([[1,0,shift*w],[0,1,0]],np.float32);moved=cv.warpAffine(old,m,(w,h),flags=cv.INTER_LINEAR)
-                    out=_mix(out,np.array(color,np.float32),moved[...,None]*(1-alpha)*accent*s*.86)
+                    out=_mix(out,np.array(color,np.float32),moved[...,None]*(1-alpha)*accent*s*(.52 if mode=='skelly_signature' else .66))
             self.history.append(a.astype(np.float16).astype(np.float32))
-            out=self.title(out,self.cfg['heading'],'04 / LIMINAL ECHO',max(opening,closing),False)
+            if mode=='skelly_signature' and metal_accent>.005 and good:
+                # Only a narrow highlight on the subject, not a global warp.
+                highlight=np.clip((lum-.35)*2,0,1)[...,None]*alpha
+                out=_mix(out,np.power(lum,.75)[...,None]*np.array([1.12,1.0,.94],np.float32),highlight*metal_accent*.24*s)
+            out=self.title(out,self.cfg['heading'],'SKELLY / AFTER DARK' if mode=='skelly_signature' else '04 / LIMINAL HORROR',max(opening,closing),False)
         # A gentle gesture-responsive push-in follows stable matte centroid.
         # It is modest and independent of subject identity or skeletal joints.
-        if mode in ('nocturnal_ritual','liminal_echo') and good:
+        if mode in ('nocturnal_ritual','liminal_echo','skelly_signature') and good:
             detail=window(i,int(self.n*.34),int(self.n*.55),24) if self.detail[-1]>.025 else 0.
             z=1+.28*s*detail+.045*s*accent;cx,cy=self.center
             m=np.array([[z,0,(.5-cx)*w*min(.32,z-1)-(z-1)*w/2],[0,z,(.5-cy)*h*min(.24,z-1)-(z-1)*h/2]],np.float32)

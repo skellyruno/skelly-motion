@@ -2,7 +2,7 @@ import copy, subprocess
 import cv2 as cv
 import numpy as np
 import pytest
-from studio_evolution import Direction,Matte,MODES,config,render_variants
+from studio_evolution import Direction,Matte,MODES,ACTIVE_MODES,config,render_variants
 import studio_sequence as seq
 import studio_sequence_render as renderer
 
@@ -35,7 +35,7 @@ def test_matte_rejects_competing_components_and_resets():
 
 def test_shared_render_actual_canonical_source(tmp_path,monkeypatch):
     monkeypatch.delenv('SKELLYMOTION_PERFORMER_MODELS',raising=False)
-    a=fixture(tmp_path);out=[({'mode':m,'subject':False},tmp_path/(m+'.mp4')) for m in sorted(MODES)]
+    a=fixture(tmp_path);out=[({'mode':m,'subject':False},tmp_path/(m+'.mp4')) for m in sorted(ACTIVE_MODES)]
     rows=render_variants(a['source']['path'],15,48,out,160,90)
     assert len(rows)==4 and all(r['frames']==48 and r['matte_frames']==0 for r in rows)
     assert all(p.stat().st_size>1000 for _,p in out)
@@ -50,3 +50,30 @@ def test_actual_sequence_editorial_save_and_render(tmp_path,monkeypatch):
     out=tmp_path/'sequence.mp4';r=renderer.render(state,a,out,width=160,height=90)
     assert r['review']['frames']==120 and r['review']['audio_packet_clock_verified'] and r['editorial'][0]['mode']=='nocturnal_ritual'
     store.mutate(1,{'op':'undo'});assert store.snapshot(2)==original
+
+
+def test_shared_palette_and_legacy_compatibility():
+    assert len(ACTIVE_MODES)==4 and 'violet_editorial' not in ACTIVE_MODES
+    assert config({'mode':'violet_editorial'})['mode']=='violet_editorial'
+    assert config({'mode':'skelly_signature'})['palette']=='green'
+    with pytest.raises(ValueError):config({'mode':'skelly_signature','palette':'invalid'})
+    f=np.full((90,160,3),45,np.uint8);m=np.zeros(f.shape[:2],np.float32);m[20:75,60:90]=1
+    a=Direction(dict(mode='skelly_signature',palette='green'),160,90,120)
+    b=Direction(dict(mode='skelly_signature',palette='violet'),160,90,120)
+    for i in range(50):
+        x=a.frame(f,m,i);y=b.frame(f,m,i)
+    assert not np.array_equal(x,y)
+    assert a.report()['matte_frames']==50
+
+
+def test_competing_matte_never_reuses_previous_person():
+    class Model:
+        competing=False
+        def probability(self,f):
+            h,w=f.shape[:2];p=np.zeros((h,w),np.float32);p[h//4:3*h//4,w//8:w//3]=.99
+            if self.competing:p[h//4:3*h//4,2*w//3:7*w//8]=.99
+            return p
+    model=Model();tracker=Matte(model,[0,0,1,1]);frame=np.full((90,160,3),35,np.uint8)
+    assert tracker.update(frame).max()>.5
+    tracker.i=2;model.competing=True
+    assert tracker.update(frame).max()==0 and tracker.rejected==1

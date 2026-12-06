@@ -12,6 +12,7 @@ import studio_sequence_creative as creative
 import studio_sequence_shot_scan as scout
 from studio_semantic_schedule import select
 from studio_narrative_finish import spread_phrases
+from studio_media_probe import stamp
 
 
 def cues(words):
@@ -25,38 +26,40 @@ def cues(words):
     return spread_phrases([(float(g[0]['start']),float(g[-1]['end']),' '.join(str(w['text']) for w in g)) for g in out if len(terms(' '.join(str(w['text']) for w in g)))>=2])
 
 
-def match(windows, phrases, model, request=None):
+def match(windows, phrases, model, request=None, *, samples=2):
     request=request or ai_request
-    # Two frames per window, exact source offsets rather than asset-level scores.
+    # Sample separated frames and reject changed source bytes.
+    if samples not in (2,3):raise ValueError('Invalid semantic sample count')
     if not windows or not phrases:return []
     if len(windows)>6 or len(phrases)>16:raise ValueError('Semantic inference budget exceeded')
     with tempfile.TemporaryDirectory(prefix='semantic-shots-') as folder:
-        files=[];valid=[]
+        files=[];valid=[];versions={}
         for index,(key,path,offset,length) in enumerate(windows):
-            pair=[]
-            for frac in (.20,.80):
+            pair=[];versions.setdefault(str(path),stamp(path))
+            for frac in ((.20,.80) if samples==2 else (.15,.50,.85)):
                 p=Path(folder)/f'{index}-{frac}.png'
                 try:
                     r=subprocess.run(['ffmpeg','-v','error','-nostdin','-y','-ss',f'{(offset+length*frac)/30:.6f}','-i',str(path),'-frames:v','1','-vf','scale=384:384:force_original_aspect_ratio=decrease','-threads','1',str(p)],capture_output=True,timeout=12,**perf.windows_child_options(True))
                     if r.returncode==0 and p.is_file():pair.append(str(p))
                 except (OSError,subprocess.TimeoutExpired):pass
-            if len(pair)==2:valid.append((key,offset,length));files.extend(pair)
+            if len(pair)==samples:valid.append((key,offset,length));files.extend(pair)
         if len({x[0] for x in valid})<2:return [] # require a distinct source competitor
         texts=['A relevant illustration of: '+p[2][:180] for p in phrases]+['A blank screen, unrelated decorative image, or generic background']
         scores=request({'operation':'match','model':str(Path(model).resolve()),'images':files,'texts':texts},timeout=180).get('scores')
         if not isinstance(scores,list) or len(scores)!=len(texts) or any(not isinstance(row,list) or len(row)!=len(files) or any(type(x) not in (int,float) or not math.isfinite(x) for x in row) for row in scores):raise ValueError('Invalid semantic scores')
+        if any(stamp(path)!=before for path,before in versions.items()):raise ValueError('Semantic source changed during review')
     result=[]
     for i,(start,end,text) in enumerate(phrases):
-        row=scores[i];ranked=sorted(((min(row[2*j:2*j+2]),j) for j in range(len(valid))),reverse=True)
+        row=scores[i];ranked=sorted(((min(row[samples*j:samples*(j+1)]),j) for j in range(len(valid))),reverse=True)
         score,j=ranked[0]
         other=next(((value,k) for value,k in ranked[1:] if valid[k][0]!=valid[j][0]),None)
         if other is None:continue
         margin=score-other[0]
-        negative=min(row[2*j+k]-scores[-1][2*j+k] for k in range(2))
+        negative=min(row[samples*j+k]-scores[-1][samples*j+k] for k in range(samples))
         if margin<.7 or negative<.5:continue
         # Also reject if the same window scores better against a different cue.
         same_text=lambda p:' '.join(p[2].casefold().split())
-        cue_margin=min(row[2*j+k]-max((scores[h][2*j+k] for h in range(len(phrases)) if h!=i and same_text(phrases[h])!=same_text(phrases[i])),default=row[2*j+k]-1.) for k in range(2))
+        cue_margin=min(row[samples*j+k]-max((scores[h][samples*j+k] for h in range(len(phrases)) if h!=i and same_text(phrases[h])!=same_text(phrases[i])),default=row[samples*j+k]-1.) for k in range(samples))
         if cue_margin<.25:continue
         key,off,n=valid[j];result.append({'asset':key,'offset':off,'length':n,'start':start,'end':end,'cue':text,'competitor_margin':round(margin,3),'negative_margin':round(negative,3),'cue_margin':round(cue_margin,3)})
     return result
@@ -99,7 +102,7 @@ def propose(state,assets,words,instruction,*,model=None,request=None):
                         alternatives.append((key,a['path'],other,n));break
                 groups.append(alternatives)
     windows=scout.allocate(groups)
-    try:matches=match(windows,phrases,model,request)
+    try:matches=match(windows,phrases,model,request,samples=3)
     except (ValueError,RuntimeError,OSError,TypeError,AttributeError,subprocess.TimeoutExpired):return empty('Local semantic inference failed; original edit preserved.')
     occupied=protected_intervals(state,spoken);ids={x['id'] for x in state['layers']};actions=[];evidence=[]
     for at,row in select(matches,total,occupied,min(6,seq.MAX_LAYERS-len(state['layers']))):
@@ -108,4 +111,4 @@ def propose(state,assets,words,instruction,*,model=None,request=None):
         actions.append({'op':'put','layer':{'id':ident,'kind':'visual','asset':key,'at':at,'length':n,'offset':row['offset'],'fade':3}});evidence.append({**row,'at_seconds':at/30})
     if not actions:return empty('No sufficiently distinct semantic match outside protected regions. No changes proposed.')
     action={'op':'batch','actions':sorted(actions,key=lambda a:a['layer']['at'])};candidate=seq.apply(state,action,assets)
-    return {'suggestions':[{'reason':'Compose cutaways using contrastive local vision evidence from two frames per selected source window.','action':action,'preview':{'before_frames':total,'after_frames':candidate['base']['frames'],'layers':candidate['layers'],'transitions':candidate['transitions']},'evidence':sorted(evidence,key=lambda r:r['at_seconds'])}],'warning':'Local CLIP relative matches, not verified object identity or full temporal understanding. Review cue relevance and embedded text; no filename or tag matching used for selection. Long sources are sampled sparsely across four regions, not exhaustively.'}
+    return {'suggestions':[{'reason':'Compose cutaways using contrastive local vision evidence from three frames per selected source window.','action':action,'preview':{'before_frames':total,'after_frames':candidate['base']['frames'],'layers':candidate['layers'],'transitions':candidate['transitions']},'evidence':sorted(evidence,key=lambda r:r['at_seconds'])}],'warning':'Local CLIP relative matches, not verified object identity or full temporal understanding. Review cue relevance and embedded text; no filename or tag matching used for selection. Long sources are sampled sparsely across four regions, not exhaustively.'}

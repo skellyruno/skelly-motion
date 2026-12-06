@@ -13,6 +13,7 @@ import studio_adaptive_finish as adaptive
 import studio_finish_edges as edges
 import studio_scene_polish as polish
 import studio_narrative_finish as narrative_finish
+import studio_quality_refine as quality_refine
 
 ACTIVE_MODES={'nocturnal_ritual','liquid_chrome','liminal_echo','skelly_signature'}
 MODES=ACTIVE_MODES|{'violet_editorial'}
@@ -66,7 +67,7 @@ class Matte:
     def __init__(self,model,region,*,focused=False):
         self.model=model;self.region=region;self.gray=None;self.prev=None;self.misses=0;self.i=0
         self.fresh=0;self.warped=0;self.rejected=0;self.cuts=0;self.reused=0;self.last_area=None;self.discontinuities=0
-        self.focused=focused;self.focused_frames=0
+        self.focused=focused;self.focused_frames=0;self.recovered_fragments=0
         self.lut=np.rint(255*(np.arange(256)/255)**.60).astype(np.uint8)
 
     def update(self,frame):
@@ -102,7 +103,10 @@ class Matte:
                 # A valid mask can still be the wrong spatial subject; clear history.
                 trusted=False;prior=None;self.discontinuities+=1
             if trusted:
-                support=cv.dilate((lab==ids[0]).astype(np.uint8),np.ones((7,7),np.uint8));p*=support
+                if self.focused:
+                    support,recovered=quality_refine.fragment_support(lab,ids,stats,prior);self.recovered_fragments+=recovered
+                else:support=cv.dilate((lab==ids[0]).astype(np.uint8),np.ones((7,7),np.uint8))
+                p*=support
                 if self.focused and self.fresh%2==1:
                     p,used=narrative_finish.focus_probability(self.model,frame,p,support*allowed)
                     self.focused_frames+=int(used)
@@ -133,7 +137,7 @@ class Direction:
         self.previous=None;self.mask_frames=0;self.last_luma=None;self.large_steps=0;self.detail=[]
         self.title_cache={}
         self.peaks=tuple(peaks);self.audio_evidence=audio_evidence;self.emblem=emblem;self.opening_allowed=opening_allowed;self.emblem_side={};self.emblem_frames=0
-        self.review=adaptive.ShotReview();self.depth_frames=0;self.depth_evidence='not requested';self.budget_sum=0.;self.edge_frames=0;self.codec_evidence=None;self.visibility_recovery=0.;self.detail_repairs=0;self.graphic_cache={};self.graphic_positions={};self.deferred_title=None
+        self.review=adaptive.ShotReview();self.depth_frames=0;self.depth_evidence='not requested';self.budget_sum=0.;self.edge_frames=0;self.codec_evidence=None;self.visibility_recovery=0.;self.detail_repairs=0;self.grade_repairs=0;self.grade_gain=0.;self.depth_key_frames=0;self.graphic_cache={};self.graphic_positions={};self.deferred_title=None
 
     def title(self,frame,heading,sub,t,light=False):
         if not heading:return frame
@@ -265,8 +269,12 @@ class Direction:
                 out=_mix(out,np.power(lum,.75)[...,None]*np.array([1.12,1.0,.94],np.float32),highlight*metal_accent*.24*s)
             out=self.title(out,self.cfg['heading'],'SKELLY / AFTER DARK' if mode=='skelly_signature' else '04 / LIMINAL HORROR',max(opening,closing),False)
         if self.cfg.get('adaptive_finish') and mode!='violet_editorial':
+            key=quality_refine.relative_key(depth,a) if good and self.cfg.get('relative_depth') else None
+            if key is not None:
+                out*=1+key[...,None]*s*.45;self.depth_key_frames+=1
             out,restored=polish.safe_grade(f,out,a if good else None,s);self.visibility_recovery+=restored
             out,repaired=narrative_finish.repair_detail(f,out,a if good else None);self.detail_repairs+=int(repaired)
+            out,accepted,gain=quality_refine.refine_grade(f,out,a if good else None);self.grade_repairs+=accepted;self.grade_gain+=gain
         # A gentle gesture-responsive push-in follows stable matte centroid.
         # It is modest and independent of subject identity or skeletal joints.
         if mode in ('nocturnal_ritual','liminal_echo','skelly_signature') and good:
@@ -309,7 +317,7 @@ class Direction:
         return result
 
     def report(self):
-        return dict(mode=self.cfg['mode'],frames=self.n,matte_frames=self.mask_frames,detail_score=round(float(np.mean(self.detail)),4) if self.detail else 0.,exposure_corrections=self.large_steps,music_evidence=self.audio_evidence,accent_frames=list(self.peaks),original_emblem_frames=self.emblem_frames,technical_review=self.review.report(),mean_effect_budget=round(self.budget_sum/max(1,self.review.frames),4),relative_depth_frames=self.depth_frames,relative_depth_evidence=self.depth_evidence,trimap_refined_frames=self.edge_frames,codec_review=self.codec_evidence,foreground_detail_repairs=self.detail_repairs,mean_visibility_recovery=round(self.visibility_recovery/max(1,self.n),4),scope='Local picture composite; lighting and haze are artistic 2D effects, not reconstructed scene radiometry')
+        return dict(mode=self.cfg['mode'],frames=self.n,matte_frames=self.mask_frames,detail_score=round(float(np.mean(self.detail)),4) if self.detail else 0.,exposure_corrections=self.large_steps,music_evidence=self.audio_evidence,accent_frames=list(self.peaks),original_emblem_frames=self.emblem_frames,technical_review=self.review.report(),mean_effect_budget=round(self.budget_sum/max(1,self.review.frames),4),relative_depth_frames=self.depth_frames,relative_depth_evidence=self.depth_evidence,trimap_refined_frames=self.edge_frames,codec_review=self.codec_evidence,foreground_detail_repairs=self.detail_repairs,grade_repair_frames=self.grade_repairs,grade_loss_reduction=round(self.grade_gain,5),depth_key_frames=self.depth_key_frames,mean_visibility_recovery=round(self.visibility_recovery/max(1,self.n),4),scope='Local picture composite; lighting and haze are artistic 2D effects, not reconstructed scene radiometry')
 
 
 def render_variants(base,at,n,outputs,w,h,*,cancel=lambda:None,model=None,depth_model=None,analysis_audio=None,phrase_boundaries=(),planned_accents=None):
@@ -394,11 +402,30 @@ def render_variants(base,at,n,outputs,w,h,*,cancel=lambda:None,model=None,depth_
             if p.poll() is None:p.kill();p.wait()
             if p.stdin and not p.stdin.closed:p.stdin.close()
         for log in logs:log.close()
-    evidence={'model':'verified person probability' if tracker else 'not configured; subject effects bypassed','fresh':tracker.fresh if tracker else 0,'warped':tracker.warped if tracker else 0,'rejected':tracker.rejected if tracker else 0,'short_recovery':tracker.reused if tracker else 0,'cuts':tracker.cuts if tracker else 0,'spatial_discontinuities':tracker.discontinuities if tracker else 0,'focused_refinements':tracker.focused_frames if tracker else 0}
+    evidence={'model':'verified person probability' if tracker else 'not configured; subject effects bypassed','fresh':tracker.fresh if tracker else 0,'warped':tracker.warped if tracker else 0,'rejected':tracker.rejected if tracker else 0,'short_recovery':tracker.reused if tracker else 0,'cuts':tracker.cuts if tracker else 0,'spatial_discontinuities':tracker.discontinuities if tracker else 0,'focused_refinements':tracker.focused_frames if tracker else 0,'recovered_fragments':tracker.recovered_fragments if tracker else 0}
     reports=[dict(e.report(),subject_evidence=evidence,phrase_boundary_count=len(local_boundaries) if c.get('music_sync') or c.get('original_emblem') else 0) for c,e in zip(configs,engines)]
     comparison=polish.compare_reports(reports)
     return [dict(r,variant_comparison=comparison) for r in reports]
 
 
 def render(base,layer,output,width,height,*,cancel=lambda:None,model=None,analysis_audio=None,phrase_boundaries=(),planned_accents=None):
-    return render_variants(base,layer['at'],layer['length'],[(layer,output)],width,height,cancel=cancel,model=model,analysis_audio=analysis_audio,phrase_boundaries=phrase_boundaries,planned_accents=planned_accents)[0]
+    def attempt(cfg,path):
+        return render_variants(base,layer['at'],layer['length'],[(cfg,path)],width,height,cancel=cancel,model=model,analysis_audio=analysis_audio,phrase_boundaries=phrase_boundaries,planned_accents=planned_accents)[0]
+    if not layer.get('adaptive_finish') or layer['mode']=='violet_editorial' or layer['length']>180:
+        return attempt(layer,output)
+    output=Path(output).absolute();base_version=stamp(base);audio_version=stamp(analysis_audio) if analysis_audio is not None else None
+    if output.exists() or output.is_symlink():raise FileExistsError(output)
+    with tempfile.TemporaryDirectory(prefix='reviewed-shot-',dir=output.parent) as folder:
+        first=Path(folder)/'primary.mp4';report=attempt(layer,first);winner=first;retry={'attempted':False,'accepted':False}
+        strength=float(layer.get('strength',.75))
+        if strength>.20 and quality_refine.should_retry(report):
+            retry={'attempted':True,'accepted':False,'original_strength':strength,'candidate_strength':max(.15,strength*.70)}
+            alt=Path(folder)/'challenger.mp4';candidate=attempt(dict(layer,strength=retry['candidate_strength']),alt)
+            retry['original_defects']={k:report['technical_review'][k] for k in quality_refine.DEFECTS}
+            retry['candidate_defects']={k:candidate['technical_review'][k] for k in quality_refine.DEFECTS}
+            if quality_refine.prefer_retry(report,candidate):winner=alt;report=candidate;retry['accepted']=True
+        cancel()
+        if stamp(base)!=base_version or (audio_version is not None and stamp(analysis_audio)!=audio_version):raise ValueError('Editorial source changed during review')
+        from studio_atomic_publish import publish_staged
+        publish_staged(winner,output)
+        return dict(report,automatic_retry=retry)

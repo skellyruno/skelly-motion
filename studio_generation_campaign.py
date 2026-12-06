@@ -4,6 +4,7 @@ import json
 import threading
 from studio_comfy_takes import native_frames
 from studio_campaign_provenance import recoverable
+from studio_quality_refine import campaign_order
 
 MAX_PIXELS = 600 * 1280 * 720
 _lock = threading.Lock()
@@ -60,7 +61,7 @@ def plan(board, revision, assets, review, templates, *, direction, seed=0, limit
         settings=(asset.get('comfy_take') or {}).get('settings') or {}
         if settings.get('campaign_key'):
             existing.setdefault(settings['campaign_key'],[]).append(key)
-    jobs=[];skipped=[];pixels=frames=render_frames=recoveries=0
+    jobs=[];skipped=[];candidates=[];pixels=frames=render_frames=recoveries=0
     for shot in board['shots']:
         ident=shot['id'];n=shot['end']-shot['start']
         def skip(reason,**extra):
@@ -109,11 +110,17 @@ def plan(board, revision, assets, review, templates, *, direction, seed=0, limit
             if not matches:
                 skip('Matching render needs manual provenance review',asset=existing[key][0]);continue
             task.update(action='recover',asset=matches[0]);cost=0
+        candidates.append((task,cost,shot['start']))
+    for task,cost,_ in campaign_order(candidates,limit):
+        n=task['frames']
         if len(jobs)>=limit or frames+n>900 or pixels+cost>budget:
-            skip('Deferred by workload limit');continue
+            skipped.append({'shot':task['shot'],'reason':'Deferred by workload limit'});continue
         jobs.append(task);frames+=n;pixels+=cost
         if task['action']=='recover':recoveries+=1
         else:render_frames+=n
+    order={s['id']:i for i,s in enumerate(board['shots'])}
+    jobs.sort(key=lambda t:order[t['shot']])
+    skipped.sort(key=lambda t:order[t['shot']])
     result={'sequence_revision':revision,'board_revision':board['revision'],'jobs':jobs,
             'skipped':skipped,'frames':frames,'pixel_frames':pixels,'render_frames':render_frames,'recoveries':recoveries,
             'notice':'Review takes before selecting. Pixel-frames are a workload proxy, not a VRAM estimate.'}

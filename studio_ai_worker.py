@@ -32,16 +32,19 @@ def run(request):
         pipe=CLIPModel.from_pretrained(str(model),local_files_only=True,use_safetensors=True).to(device).eval()
         processor=CLIPProcessor.from_pretrained(str(model),local_files_only=True)
         images=[]
-        for file in request['images'][:12]:
+        if len(request['images'])>18:raise ValueError('Vision image budget exceeded')
+        for file in request['images']:
             with Image.open(file) as image: images.append(image.convert('RGB'))
-        # Single forward pass for bounded image/text pairs; CLIP returns
+        # Bounded image batches; CLIP returns
         # calibrated-to-its-own-model relative logits, not probabilities of truth.
         texts=[str(t)[:220] for t in request['texts'][:64]]
         if not images or not texts: return {'scores':[]}
-        inputs=processor(text=texts,images=images,return_tensors='pt',padding=True,truncation=True)
+        scores=[]
         with torch.inference_mode():
-            scores=pipe(**{k:v.to(device) for k,v in inputs.items()}).logits_per_text
-        return {'scores':scores.float().cpu().tolist()}
+            for start in range(0,len(images),6):
+                inputs=processor(text=texts,images=images[start:start+6],return_tensors='pt',padding=True,truncation=True)
+                scores.append(pipe(**{k:v.to(device) for k,v in inputs.items()}).logits_per_text.float().cpu())
+        return {'scores':torch.cat(scores,dim=1).tolist()}
     raise ValueError('Unknown AI operation')
 
 

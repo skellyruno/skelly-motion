@@ -77,3 +77,14 @@ def test_competing_matte_never_reuses_previous_person():
     assert tracker.update(frame).max()>.5
     tracker.i=2;model.competing=True
     assert tracker.update(frame).max()==0 and tracker.rejected==1
+
+
+def test_r61_original_emblem_and_clock(tmp_path,monkeypatch):
+    from studio_signature_finish import load_original
+    monkeypatch.delenv('SKELLYMOTION_PERFORMER_MODELS',raising=False)
+    a=fixture(tmp_path);mark=load_original();assert mark.shape==(220,220)
+    out=tmp_path/'signature.mp4'
+    rows=render_variants(a['source']['path'],0,120,[({'mode':'skelly_signature','subject':False,'music_sync':True,'original_emblem':True,'restore_detail':True},out)],160,90)
+    assert rows[0]['frames']==120 and rows[0]['original_emblem_frames']>0 and out.is_file()
+    assert rows[0]['music_evidence'] in ('source audio attacks','no qualified source attacks')
+    with pytest.raises(ValueError):config({'mode':'skelly_signature','music_sync':'yes'})

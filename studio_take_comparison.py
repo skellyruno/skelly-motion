@@ -8,6 +8,7 @@ from PIL import Image, ImageDraw, ImageFont
 from studio_media_probe import stamp
 from studio_production_review import picture_metrics
 from studio_appearance_review import review as appearance_review
+import studio_take_continuity as continuity
 
 W,H,FPS=240,135,8
 
@@ -45,6 +46,11 @@ def compare(saved,assets,shot_id,version,*,cancel=lambda:None):
         if stamp(path)!=before or version(assets,row['asset'],row['offset'],row['length'])!=row['version']:raise ValueError('Comparison source changed during decode')
         checked.append((row,before));return frames
     def cell(frame,col,y):sheet.paste(Image.fromarray(frame),(6+col*(W+6),y+24))
+    neighbors=[]
+    for side,ident,t,shared in continuity.adjacent(saved,shot):
+        frames=read(t,t['length'])
+        edge=frames[-3:] if side=='before' else frames[:3]
+        neighbors.append((side,ident,continuity.signature(edge),shared))
     for i,r in enumerate(assigned):
         f=read(r)[0];reference_frames.append((r,f));y=8+(i//3)*(H+44);col=i%3
         draw.text((6+col*(W+6),y+5),f'Reference {i+1} / {r["kind"]}',fill=(215,236,220),font=font);cell(f,col,y)
@@ -58,9 +64,9 @@ def compare(saved,assets,shot_id,version,*,cancel=lambda:None):
         take_frames.append((t['id'],[frames[j].copy() for j in indexes]))
         for col,j in enumerate(indexes):
             cell(frames[j],col,y);draw.text((6+col*(W+6),y+H+26),f'{j/FPS:.3f}s',fill=(175,193,180),font=font)
-        results.append({'id':t['id'],'quality':q,'selected':shot['selected']==t['id'],**report})
+        results.append({'id':t['id'],'quality':q,'selected':shot['selected']==t['id'],**report,'boundary_continuity':continuity.boundary_metrics(frames,neighbors)})
     appearance=appearance_review(reference_frames,take_frames,cancel=cancel)
     for row,before in checked:
         if stamp(assets[row['asset']]['path'])!=before or version(assets,row['asset'],row['offset'],row['length'])!=row['version']:raise ValueError('Comparison source changed')
     cancel();buffer=io.BytesIO();sheet.save(buffer,format='JPEG',quality=88,optimize=True)
-    return {'takes':results,'appearance':appearance,'references':[{'name':r['name'],'kind':r['kind']} for r in assigned],'image':buffer.getvalue(),'notice':'Decoded reference and take frames, plus sampled technical flags. Dark scenes and still holds may be intentional. No identity or artistic consistency score.'}
+    return {'takes':results,'appearance':appearance,'technical_shortlist':continuity.shortlist(results),'continuity_scope':'Grade differences at contiguous selected neighbors with shared authored location/look references; not character identity or artistic quality.','references':[{'name':r['name'],'kind':r['kind']} for r in assigned],'image':buffer.getvalue(),'notice':'Decoded reference and take frames, plus sampled technical flags. Dark scenes and still holds may be intentional. No identity or artistic consistency score.'}

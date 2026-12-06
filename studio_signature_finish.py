@@ -11,7 +11,7 @@ from PIL import Image
 ORIGINAL_BLOB = '9c01d698558390e6568a2a051fad2b4f03ecda64'
 
 
-def select_accents(cues, frames):
+def select_accents(cues, frames, *, boundaries=()):
     """Sparse attack-aligned peaks on the local 30 fps shot clock."""
     if type(frames) is not int or not 24 <= frames <= 900:
         raise ValueError('Invalid signature duration')
@@ -24,7 +24,8 @@ def select_accents(cues, frames):
         if 36 <= i < frames - 24:
             candidates[i] = max(s, candidates.get(i, 0))
     selected = []
-    for i in sorted(candidates, key=lambda f: (-candidates[f], f)):
+    from studio_editorial_clock import cue_priority
+    for i in sorted(candidates, key=lambda f: (-cue_priority(f,candidates[f],boundaries), f)):
         if all(abs(i-j) >= 72 for j in selected):
             selected.append(i)
         if len(selected) >= min(5, max(1, frames//120)):
@@ -32,7 +33,7 @@ def select_accents(cues, frames):
     return sorted(selected)
 
 
-def analyze(base, at, frames, cancel=lambda: None):
+def analyze(base, at, frames, cancel=lambda: None, *, boundaries=()):
     from studio_mv_music import cues
     cancel()
     try:
@@ -48,7 +49,7 @@ def analyze(base, at, frames, cancel=lambda: None):
         return [], 'incomplete source audio'
     if not len(samples) or np.max(np.abs(samples)) < .001:
         return [], 'silent source audio'
-    peaks = select_accents(cues(samples), frames)
+    peaks = select_accents(cues(samples), frames, boundaries=boundaries)
     return peaks, 'source audio attacks' if peaks else 'no qualified source attacks'
 
 

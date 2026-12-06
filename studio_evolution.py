@@ -283,7 +283,7 @@ class Direction:
         return dict(mode=self.cfg['mode'],frames=self.n,matte_frames=self.mask_frames,detail_score=round(float(np.mean(self.detail)),4) if self.detail else 0.,exposure_corrections=self.large_steps,music_evidence=self.audio_evidence,accent_frames=list(self.peaks),original_emblem_frames=self.emblem_frames,technical_review=self.review.report(),mean_effect_budget=round(self.budget_sum/max(1,self.review.frames),4),relative_depth_frames=self.depth_frames,relative_depth_evidence=self.depth_evidence,scope='Local picture composite; lighting and haze are artistic 2D effects, not reconstructed scene radiometry')
 
 
-def render_variants(base,at,n,outputs,w,h,*,cancel=lambda:None,model=None,depth_model=None):
+def render_variants(base,at,n,outputs,w,h,*,cancel=lambda:None,model=None,depth_model=None,analysis_audio=None,phrase_boundaries=()):
     """One canonical decode and shared mask inference across reviewed alternatives."""
     if type(at) is not int or at<0 or type(n) is not int or not 24<=n<=MAX_FRAMES or any(type(v) is not int or v%2 or not 32<=v<=1920 for v in (w,h)) or not 1<=len(outputs)<=4:raise ValueError('Invalid evolution shot budget')
     base=Path(base);version=stamp(base);configs=[config(c) for c,_ in outputs];targets=[Path(p).absolute() for _,p in outputs]
@@ -295,7 +295,11 @@ def render_variants(base,at,n,outputs,w,h,*,cancel=lambda:None,model=None,depth_
     if len(regions)>1:raise ValueError('Shared variants require the same subject region')
     tracker=Matte(model,next(iter(regions))) if model is not None and regions else None
     needs_music=any(c.get('music_sync') or c.get('original_emblem') for c in configs)
-    peaks,evidence=finish.analyze(base,at,n,cancel) if needs_music else ([], 'not requested')
+    audio_path=Path(analysis_audio) if analysis_audio is not None else base
+    audio_version=stamp(audio_path) if needs_music else None
+    local_boundaries=tuple(f-at for f in phrase_boundaries if at<=f<at+n)
+    peaks,evidence=finish.analyze(audio_path,at,n,cancel,boundaries=local_boundaries) if needs_music else ([], 'not requested')
+    if needs_music and analysis_audio is not None:evidence='mixed timeline PCM: '+evidence
     art=finish.load_original() if any(c.get('original_emblem') for c in configs) else None
     want_depth=any(c.get('relative_depth') and c['mode'] in ('nocturnal_ritual','skelly_signature') for c in configs)
     depth_tracker=None;depth_evidence='not requested'
@@ -341,7 +345,7 @@ def render_variants(base,at,n,outputs,w,h,*,cancel=lambda:None,model=None,depth_
                 s=probe(path,'-show_streams')['streams'][0];packets=probe(path,'-select_streams','v:0','-show_packets','-show_entries','packet=pts')['packets']
                 if (s['width'],s['height'])!=(w,h) or not canonical_pts(packets,s['time_base'],n):raise RuntimeError('Evolution picture clock mismatch')
             cancel()
-            if stamp(base)!=version:raise ValueError('Evolution source changed')
+            if stamp(base)!=version or (needs_music and stamp(audio_path)!=audio_version):raise ValueError('Evolution source changed')
             from studio_atomic_publish import publish_staged
             for path,target in zip(paths,targets):publish_staged(path,target)
     finally:
@@ -351,8 +355,8 @@ def render_variants(base,at,n,outputs,w,h,*,cancel=lambda:None,model=None,depth_
             if p.stdin and not p.stdin.closed:p.stdin.close()
         for log in logs:log.close()
     evidence={'model':'verified person probability' if tracker else 'not configured; subject effects bypassed','fresh':tracker.fresh if tracker else 0,'warped':tracker.warped if tracker else 0,'rejected':tracker.rejected if tracker else 0,'short_recovery':tracker.reused if tracker else 0,'cuts':tracker.cuts if tracker else 0}
-    return [dict(e.report(),subject_evidence=evidence) for e in engines]
+    return [dict(e.report(),subject_evidence=evidence,phrase_boundary_count=len(local_boundaries) if c.get('music_sync') or c.get('original_emblem') else 0) for c,e in zip(configs,engines)]
 
 
-def render(base,layer,output,width,height,*,cancel=lambda:None,model=None):
-    return render_variants(base,layer['at'],layer['length'],[(layer,output)],width,height,cancel=cancel,model=model)[0]
+def render(base,layer,output,width,height,*,cancel=lambda:None,model=None,analysis_audio=None,phrase_boundaries=()):
+    return render_variants(base,layer['at'],layer['length'],[(layer,output)],width,height,cancel=cancel,model=model,analysis_audio=analysis_audio,phrase_boundaries=phrase_boundaries)[0]

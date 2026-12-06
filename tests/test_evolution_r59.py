@@ -110,3 +110,17 @@ def test_r62_adaptive_review_and_relative_depth(tmp_path,monkeypatch):
     r=rows[0];assert r['relative_depth_frames']==24 and r['technical_review']['frames']==24 and 0<r['mean_effect_budget']<=1
     assert out.is_file()
     with pytest.raises(ValueError):config({'mode':'skelly_signature','relative_depth':'yes'})
+
+
+def test_r63_sequence_uses_mixed_audio_and_phrase_clock(tmp_path,monkeypatch):
+    monkeypatch.delenv('SKELLYMOTION_PERFORMER_MODELS',raising=False)
+    a=fixture(tmp_path);store=seq.Store(tmp_path,a)
+    store.mutate(0,{'op':'put','layer':{'id':'signature','kind':'editorial','mode':'skelly_signature','at':0,'length':120,'subject':False,'music_sync':True}})
+    store.mutate(1,{'op':'put','layer':{'id':'impact','kind':'sfx','at':60,'length':12,'effect':'impact','gain':.15}})
+    state=store.snapshot(2)
+    out=tmp_path/'mixed.mp4'
+    r=renderer.render(state,a,out,width=160,height=90,timed_words=[{'start':1.9,'end':2.1,'text':'test'}])
+    assert r['review']['audio_packet_clock_verified'] and r['review']['frames']==120
+    row=r['editorial'][0]
+    assert row['music_evidence'].startswith('mixed timeline PCM:') and row['phrase_boundary_count']==2
+    assert out.is_file()

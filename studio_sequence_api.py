@@ -953,7 +953,10 @@ def build_router(*,project_dir,read_project,broll_library,brand_asset,probe_medi
                     def progress(n):
                         with job_lock:jobs[job].update(stage='timeline_render',progress=min(99,n))
                     with export_bundle.workspace(destination,cancel=lambda:check_cancel(job)) as out:
-                        encoding=renderer.render(s,a,out,width=w,height=h,cancel=lambda:check_cancel(job),progress=progress,encoder=body.encoder,**({'caption_ass':caption_ass} if caption_ass else {}))
+                        extra={'caption_ass':caption_ass} if caption_ass else {}
+                        if any(x.get('kind')=='editorial' and (x.get('music_sync') or x.get('original_emblem')) for x in s['layers']):
+                            extra['timed_words']=body.caption_words or words
+                        encoding=renderer.render(s,a,out,width=w,height=h,cancel=lambda:check_cancel(job),progress=progress,encoder=body.encoder,**extra)
                         if not isinstance(encoding,dict):encoding={}
                         if body.review_picture:
                             from studio_sequence_visual_review import review

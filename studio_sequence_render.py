@@ -29,7 +29,7 @@ def run(args, cancel, timeout=1800, *, cwd=None):
         finally:
             if p.poll() is None:p.kill();p.wait()
 
-def render(state,assets,target,*,width=1280,height=720,cancel=lambda:None,progress=lambda n:None,encoder="cpu",caption_ass=None):
+def render(state,assets,target,*,width=1280,height=720,cancel=lambda:None,progress=lambda n:None,encoder="cpu",caption_ass=None,timed_words=None):
     seq.validate(state,assets);total=state['base']['frames'];seconds=total/30; samples=total*1600
     target=Path(target).absolute()
     if target.exists() or target.is_symlink():raise FileExistsError('Refusing to overwrite sequence output')
@@ -42,6 +42,9 @@ def render(state,assets,target,*,width=1280,height=720,cancel=lambda:None,progre
         if reusable is not None:base=reusable;progress(65)
         else:tl.render(state['base'],assets,base,width=width,height=height,check_cancel=cancel,progress=lambda n,t:progress(round(65*n/t)),internal_pcm=True)
         args=['-i',str(base)]; filters=['[0:v]setpts=PTS-STARTPTS[v0]','[0:a]aresample=48000,aformat=channel_layouts=stereo,asetpts=N/SR/TB,apad,atrim=end_sample='+str(samples)+'[voice]'];video='v0';idx=1;audio=[];music=[];tracking=[];participants=[];editorial_layers=[]
+        # Collect the same audio graph using compact input indices for an optional
+        # PCM prepass. Only music-aware editorial shots request this extra step.
+        audio_args=['-i',str(base)];audio_main=[filters[1]];audio_only=[filters[1]];audio_idx=1;pending=[]
         # Live participants are composited before explicitly allowed foreground labels.
         # Other picture effects cannot overlap a live layer; retain their relative order.
         ordered=sorted(state['layers'],key=lambda x:x['kind']!='participant')
@@ -75,7 +78,9 @@ def render(state,assets,target,*,width=1280,height=720,cancel=lambda:None,progre
                 filters.append(f'[{video}][{label}]overlay=eof_action=pass:repeatlast=0:enable=gte(t\\,{at}/30)*lt(t\\,{at+n}/30)[v{i+1}]');video=f'v{i+1}'
             elif x['kind']=='editorial':
                 shot=tmp/f'editorial-{i}.mp4'
-                editorial_layers.append({'id':x['id'],**editorial.render(base,x,shot,width,height,cancel=cancel)})
+                if x.get('mode') in editorial.MODES and (x.get('music_sync') or x.get('original_emblem')):
+                    pending.append((len(editorial_layers),x,shot));editorial_layers.append(None)
+                else:editorial_layers.append({'id':x['id'],**editorial.render(base,x,shot,width,height,cancel=cancel)})
                 args+=['-i',str(shot)]
                 filters.append(f'[{idx}:v]format=yuva420p,trim=end_frame={n},setpts=PTS-STARTPTS+{at}/30/TB[{label}]')
                 filters.append(f'[{video}][{label}]overlay=eof_action=pass:repeatlast=0:enable=gte(t\\,{at}/30)*lt(t\\,{at+n}/30)[v{i+1}]');video=f'v{i+1}'
@@ -86,25 +91,27 @@ def render(state,assets,target,*,width=1280,height=720,cancel=lambda:None,progre
                 filters.append(f'[{idx}:v]format=rgba,trim=end_frame={n},setpts=PTS-STARTPTS+{at}/30/TB[{label}]')
                 filters.append(f'[{video}][{label}]overlay=eof_action=pass:repeatlast=0:enable=gte(t\\,{at}/30)*lt(t\\,{at+n}/30)[v{i+1}]');video=f'v{i+1}'
             else:
-                if x['kind'] in ('music','stem'):args+=['-ss',f"{x['offset']/30:.9f}",'-i',media(x['asset'])]
+                if x['kind'] in ('music','stem'):input_args=['-ss',f"{x['offset']/30:.9f}",'-i',media(x['asset'])]
                 else:
                     path=tmp/f'sfx-{i}.wav';a=array.array('h',edit.synth_sfx(x['effect']))
                     if sys.byteorder=='big':a.byteswap()
                     with wave.open(str(path),'wb') as w:w.setnchannels(1);w.setsampwidth(2);w.setframerate(edit.SFX_RATE);w.writeframes(a.tobytes())
-                    args+=['-i',str(path)]
+                    input_args=['-i',str(path)]
+                args+=input_args;audio_args+=input_args
                 f=f'[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,asetpts=N/SR/TB,apad'
                 if x['kind']=='sfx' and x.get('offset',0):f+=f',atrim=start_sample={x["offset"]*1600},asetpts=N/SR/TB'
                 f+=f',atrim=end_sample={n*1600},volume={x["gain"]:.6f}'
                 if x['kind'] in ('music','stem'):
                     if x['fade_in']:f+=f",afade=t=in:ss=0:ns={x['fade_in']*1600}"
                     if x['fade_out']:f+=f",afade=t=out:ss={(n-x['fade_out'])*1600}:ns={x['fade_out']*1600}"
-                f+=f',adelay={at*1600}S:all=1,apad,atrim=end_sample={samples}[{label}]';filters.append(f)
+                f+=f',adelay={at*1600}S:all=1,apad,atrim=end_sample={samples}[{label}]';filters.append(f);audio_main.append(f);audio_only.append(f.replace(f'[{idx}:a]',f'[{audio_idx}:a]',1));audio_idx+=1
                 if x['kind']=='music' and x['duck']:music.append(label)
                 else:audio.append(label)
             idx+=1
         for i,t in enumerate(state['transitions']):
             a,h=t['at'],t['half'];label=f't{i}'
             filters.append(f'[{video}]fade=t=out:st={(a-h)/30:.9f}:d={h/30:.9f}:enable=gte(t\\,{a-h}/30)*lt(t\\,{a}/30),fade=t=in:st={a/30:.9f}:d={h/30:.9f}:enable=gte(t\\,{a}/30)*lt(t\\,{a+h}/30)[{label}]');video=label
+        mix_start=len(filters)
         voice='voice'
         if music:
             filters.append('[voice]asplit=2[voiceout][key]');voice='voiceout'
@@ -113,6 +120,16 @@ def render(state,assets,target,*,width=1280,height=720,cancel=lambda:None,progre
             filters.append(f'[{bed}][key]sidechaincompress=threshold=0.025:ratio=5:attack=20:release=250[ducked]');audio.append('ducked')
         mix=[voice]+audio
         filters.append(''.join(f'[{x}]' for x in mix)+f'amix=inputs={len(mix)}:normalize=0,alimiter=limit=0.95:level=0:latency=1,aresample=48000,apad,atrim=end_sample={samples},asetpts=N/SR/TB[aout]')
+        if pending:
+            from studio_editorial_clock import mix_pcm,phrase_points
+            mix_tail=filters[mix_start:]
+            mixed=mix_pcm(audio_args,audio_only+mix_tail,tmp/'editorial-mix.wav',total,run,quality.probe,cancel)
+            boundaries=phrase_points(timed_words,total)
+            # Reuse the exact mix, rather than remixing after picture analysis.
+            filters=[f for f in filters[:mix_start] if f not in audio_main]
+            args+=['-i',str(mixed)];filters.append(f'[{idx}:a]asetpts=N/SR/TB[aout]');idx+=1
+            for slot,x,shot in pending:
+                cancel();editorial_layers[slot]={'id':x['id'],**editorial.render(base,x,shot,width,height,cancel=cancel,analysis_audio=mixed,phrase_boundaries=boundaries)}
         analog_report=None
         if 'analog_ritual' in state:
             extra,parts,video,analog_report=analog.graph(state,video,idx,width,height,tmp);args+=extra;filters.extend(parts)

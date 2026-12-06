@@ -19,19 +19,22 @@ def refine_grade(source,styled,matte=None):
         clip=max(0.,float((x.max(2)>.985).mean()-(s.max(2)>.985).mean())-.035)
         dark=max(0.,float((g[mask]*.65-y[mask]).mean())-.025)
         detail=max(0.,edge*.50-float(np.abs(cv.Laplacian(y,cv.CV_32F))[mask].mean())) if edge>.035 else 0.
-        return clip+dark+detail
-    base=loss(t)
+        return np.array([clip,dark,detail],np.float64)
+    baseline=loss(t);base=float(baseline.sum())
     if base<.02:return styled,0,0.
     support=np.ones(g.shape,np.float32) if matte is None else small(matte).clip(0,1)
     support=np.maximum(support,np.clip((t.max(2)-.96)/.04,0,1))
     best=base;amount=0.
     for blend in (.20,.40,.60):
-        trial=t+(s-t)*(support*blend)[...,None];score=loss(trial)
-        if score<best-.005:best=score;amount=blend
+        trial=t+(s-t)*(support*blend)[...,None];metrics=loss(trial);score=float(metrics.sum())
+        if np.all(metrics<=baseline+.002) and score<best-.005:best=score;amount=blend
         if best<.02:break
     if not amount:return styled,0,0.
     field=cv.resize(support,(source.shape[1],source.shape[0]),interpolation=cv.INTER_LINEAR)*amount
-    return styled+(source-styled)*field[...,None],1,float(base-best)
+    candidate=styled+(source-styled)*field[...,None]
+    actual=loss(small(np.clip(candidate,0,1)));gain=base-float(actual.sum())
+    if np.any(actual>baseline+.002) or gain<=.005:return styled,0,0.
+    return candidate,1,gain
 
 
 def relative_key(depth,matte):
@@ -41,6 +44,22 @@ def relative_key(depth,matte):
     gx=cv.Sobel(d,cv.CV_32F,1,0,ksize=3);gy=cv.Sobel(d,cv.CV_32F,0,1,ksize=3)
     slope=np.clip(-.65*gx-.35*gy,-.12,.12)
     return cv.resize(slope,(depth.shape[1],depth.shape[0]),interpolation=cv.INTER_LINEAR)*matte
+
+
+def linear_key(styled,key,strength):
+    """Apply bounded exposure in linear-light approximation with highlight rolloff.
+
+    Relative depth supplies a spatial modulation, not physical surface normals.
+    Preserve the original out-of-range signal for downstream grade review.
+    """
+    if key is None:return styled
+    key=np.asarray(key,np.float32)
+    if key.shape!=styled.shape[:2] or not np.isfinite(key).all():return styled
+    peak=np.clip(styled.max(axis=2),0,1)
+    # Fade the key near white, and apply only a small exposure correction.
+    stops=np.clip(key,-.12,.12)*float(strength)*1.1*(1-.8*peak**4)
+    gain=np.exp2(stops/2.2).astype(np.float32)
+    return styled*gain[...,None]
 
 
 def campaign_order(candidates,limit):

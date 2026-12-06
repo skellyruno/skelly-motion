@@ -10,9 +10,21 @@ def mask_agreement(previous, current):
     return float(np.count_nonzero(a&b)/union) if union else 0.
 
 
+def cut_sample(frame):
+    """Small chroma observation; works even when two shots have the same luma."""
+    return cv.cvtColor(cv.resize(frame,(96,54),interpolation=cv.INTER_AREA),cv.COLOR_BGR2YCrCb)[:,:,1:].astype(np.float32)/255
+
+
+def color_cut(previous,current):
+    if previous is None or current is None:return False
+    delta=np.abs(previous-current).mean(axis=2)
+    # Require broad chroma change, not a small moving colored object.
+    return float(delta.mean())>.13 and float((delta>.10).mean())>.65
+
+
 class ShotReview:
     def __init__(self):
-        self.previous=None;self.previous_mask=None;self.previous_output=None
+        self.previous=None;self.previous_color=None;self.previous_mask=None;self.previous_output=None
         self.frames=0;self.cuts=0;self.uncertain=0;self.valid_masks=0
         self.black=0;self.clipped=0;self.detail_loss=0;self.exposure_jump=0
         self.motion=0.;self.budget=1.
@@ -20,10 +32,10 @@ class ShotReview:
     def observe(self,frame,matte):
         thumb=cv.resize(frame,(96,54),interpolation=cv.INTER_AREA)
         gray=cv.cvtColor(thumb,cv.COLOR_BGR2GRAY).astype(np.float32)/255
-        cut=False;motion=0.
+        color=cut_sample(thumb);cut=False;motion=0.
         if self.previous is not None:
             delta=float(np.mean(np.abs(gray-self.previous)))
-            cut=delta>.16
+            cut=delta>.16 or color_cut(self.previous_color,color)
             motion=min(1.,delta/.12)
         mask=None if matte is None else cv.resize(matte,(96,54),interpolation=cv.INTER_AREA)
         valid=mask is not None and .003<float(np.mean(mask>.5))<.68
@@ -31,7 +43,7 @@ class ShotReview:
         if cut:self.cuts+=1;self.previous_output=None
         if uncertain:self.uncertain+=1
         if valid:self.valid_masks+=1
-        self.frames+=1;self.previous=gray;self.previous_mask=mask if valid else None
+        self.frames+=1;self.previous=gray;self.previous_color=color;self.previous_mask=mask if valid else None
         self.motion=.7*self.motion+.3*motion
         # Dense movement has enough visual activity already; protect gestures.
         target=max(.25,1-.6*self.motion)

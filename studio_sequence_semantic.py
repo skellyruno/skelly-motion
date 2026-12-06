@@ -57,11 +57,17 @@ def match(windows, phrases, model, request=None, *, samples=2):
         margin=score-other[0]
         negative=min(row[samples*j+k]-scores[-1][samples*j+k] for k in range(samples))
         if margin<.7 or negative<.5:continue
+        if samples==3:
+            # A single contradictory moment can defeat an otherwise plausible
+            # window. Compare corresponding temporal samples, not just minima.
+            rivals=[k for k in range(len(valid)) if valid[k][0]!=valid[j][0]]
+            temporal_margin=min(row[samples*j+k]-max(row[samples*r+k] for r in rivals) for k in range(samples))
+            if temporal_margin<.25:continue
         # Also reject if the same window scores better against a different cue.
         same_text=lambda p:' '.join(p[2].casefold().split())
         cue_margin=min(row[samples*j+k]-max((scores[h][samples*j+k] for h in range(len(phrases)) if h!=i and same_text(phrases[h])!=same_text(phrases[i])),default=row[samples*j+k]-1.) for k in range(samples))
         if cue_margin<.25:continue
-        key,off,n=valid[j];result.append({'asset':key,'offset':off,'length':n,'start':start,'end':end,'cue':text,'competitor_margin':round(margin,3),'negative_margin':round(negative,3),'cue_margin':round(cue_margin,3)})
+        key,off,n=valid[j];result.append({'asset':key,'offset':off,'length':n,'start':start,'end':end,'cue':text,'competitor_margin':round(margin,3),'negative_margin':round(negative,3),'cue_margin':round(cue_margin,3),**({'temporal_margin':round(temporal_margin,3)} if samples==3 else {})})
     return result
 
 

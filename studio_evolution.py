@@ -67,15 +67,16 @@ class Matte:
     def __init__(self,model,region,*,focused=False):
         self.model=model;self.region=region;self.gray=None;self.prev=None;self.misses=0;self.i=0
         self.fresh=0;self.warped=0;self.rejected=0;self.cuts=0;self.reused=0;self.last_area=None;self.discontinuities=0
-        self.focused=focused;self.focused_frames=0;self.recovered_fragments=0
+        self.focused=focused;self.focused_frames=0;self.recovered_fragments=0;self.cut_color=None
         self.lut=np.rint(255*(np.arange(256)/255)**.60).astype(np.uint8)
 
     def update(self,frame):
         h,w=frame.shape[:2];scale=320/max(h,w);sw=max(32,round(w*scale));sh=max(32,round(h*scale));small=cv.resize(frame,(sw,sh),interpolation=cv.INTER_AREA)
         lifted=cv.LUT(cv.GaussianBlur(small,(3,3),.6),self.lut) if cv.cvtColor(small,cv.COLOR_BGR2GRAY).mean()<65 else small
         gray=cv.cvtColor(lifted,cv.COLOR_BGR2GRAY);prior=None;cut=False
+        color=adaptive.cut_sample(small) if self.focused else None
         if self.gray is not None:
-            cut=cv.absdiff(self.gray,gray).mean()>42
+            cut=cv.absdiff(self.gray,gray).mean()>42 or (self.focused and adaptive.color_cut(self.cut_color,color))
             if cut:self.prev=None;self.misses=0;self.last_area=None;self.cuts+=1
             elif self.prev is not None:
                 flow=cv.calcOpticalFlowFarneback(gray,self.gray,None,.5,3,17,3,5,1.15,0)
@@ -119,7 +120,7 @@ class Matte:
             else:p=np.zeros_like(gray,dtype=np.float32);self.misses+=1;self.rejected+=1
         else:p=prior;self.warped+=1
         p*=allowed
-        self.i+=1;self.gray=gray;self.prev=p.astype(np.float32) if (p>.5).sum()>12 else None
+        self.i+=1;self.gray=gray;self.cut_color=color;self.prev=p.astype(np.float32) if (p>.5).sum()>12 else None
         q=np.clip((p-.25)/.50,0,1);q=q*q*(3-2*q);q=cv.GaussianBlur(q,(3,3),.55)
         return finish.refined_alpha(q,frame)
 
@@ -271,7 +272,7 @@ class Direction:
         if self.cfg.get('adaptive_finish') and mode!='violet_editorial':
             key=quality_refine.relative_key(depth,a) if good and self.cfg.get('relative_depth') else None
             if key is not None:
-                out*=1+key[...,None]*s*.45;self.depth_key_frames+=1
+                out=quality_refine.linear_key(out,key,s);self.depth_key_frames+=1
             out,restored=polish.safe_grade(f,out,a if good else None,s);self.visibility_recovery+=restored
             out,repaired=narrative_finish.repair_detail(f,out,a if good else None);self.detail_repairs+=int(repaired)
             out,accepted,gain=quality_refine.refine_grade(f,out,a if good else None);self.grade_repairs+=accepted;self.grade_gain+=gain
@@ -420,10 +421,18 @@ def render(base,layer,output,width,height,*,cancel=lambda:None,model=None,analys
         strength=float(layer.get('strength',.75))
         if strength>.20 and quality_refine.should_retry(report):
             retry={'attempted':True,'accepted':False,'original_strength':strength,'candidate_strength':max(.15,strength*.70)}
-            alt=Path(folder)/'challenger.mp4';candidate=attempt(dict(layer,strength=retry['candidate_strength']),alt)
+            alt=Path(folder)/'challenger.mp4'
             retry['original_defects']={k:report['technical_review'][k] for k in quality_refine.DEFECTS}
-            retry['candidate_defects']={k:candidate['technical_review'][k] for k in quality_refine.DEFECTS}
-            if quality_refine.prefer_retry(report,candidate):winner=alt;report=candidate;retry['accepted']=True
+            try:
+                candidate=attempt(dict(layer,strength=retry['candidate_strength']),alt)
+            except (RuntimeError,OSError,subprocess.SubprocessError,cv.error) as exc:
+                cancel()
+                # Optional challenger failure cannot discard the verified primary.
+                # Cancellation, invalid settings and changed sources still propagate.
+                retry['failure']=type(exc).__name__
+            else:
+                retry['candidate_defects']={k:candidate['technical_review'][k] for k in quality_refine.DEFECTS}
+                if quality_refine.prefer_retry(report,candidate):winner=alt;report=candidate;retry['accepted']=True
         cancel()
         if stamp(base)!=base_version or (audio_version is not None and stamp(analysis_audio)!=audio_version):raise ValueError('Editorial source changed during review')
         from studio_atomic_publish import publish_staged

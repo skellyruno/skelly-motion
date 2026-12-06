@@ -111,7 +111,8 @@ def plan(board, revision, assets, review, templates, *, direction, seed=0, limit
                 skip('Matching render needs manual provenance review',asset=existing[key][0]);continue
             task.update(action='recover',asset=matches[0]);cost=0
         candidates.append((task,cost,shot['start']))
-    for task,cost,_ in campaign_order(candidates,limit):
+    ordered=candidates if creative_profile!='standard' else campaign_order(candidates,limit)
+    for task,cost,_ in ordered:
         n=task['frames']
         if len(jobs)>=limit or frames+n>900 or pixels+cost>budget:
             skipped.append({'shot':task['shot'],'reason':'Deferred by workload limit'});continue

@@ -88,3 +88,12 @@ def test_r61_original_emblem_and_clock(tmp_path,monkeypatch):
     assert rows[0]['frames']==120 and rows[0]['original_emblem_frames']>0 and out.is_file()
     assert rows[0]['music_evidence'] in ('source audio attacks','no qualified source attacks')
     with pytest.raises(ValueError):config({'mode':'skelly_signature','music_sync':'yes'})
+
+
+def test_signature_has_distinct_no_model_grade():
+    f=np.full((90,160,3),45,np.uint8)
+    a=Direction(dict(mode='skelly_signature',subject=False),160,90,48)
+    b=Direction(dict(mode='nocturnal_ritual',subject=False),160,90,48)
+    x=a.frame(f,None,10);y=b.frame(f,None,10)
+    assert np.mean(np.abs(x.astype(np.float32)-y))>1
+    assert a.report()['matte_frames']==b.report()['matte_frames']==0

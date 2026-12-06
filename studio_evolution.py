@@ -193,6 +193,16 @@ class Direction:
             beam=np.exp(-((self.x-cx-(self.y-.25)*.13)/(.045+.25*self.y))**2)*np.clip((.94-self.y)/.65,0,1)
             out+=beam[...,None]*(1-alpha)*np.array([.014,.030,.051],np.float32)*(.25+.55*accent)*s
             if mode=='nocturnal_ritual':out=self.title(out,self.cfg['heading'],'02 / AFTER DARK',max(opening,closing),False)
+            else:
+                # Signature has its own dark editorial grade even with no model.
+                # Preserve texture and source highlights; restrained palette spill
+                # into shadows and off-centre light only, no fake subject mask.
+                shadow=np.clip(1-lum*1.8,0,1)[...,None]
+                split=out*np.array([1.04,.98,.92],np.float32)
+                out=_mix(out,split,.55*s)
+                spill=np.exp(-(((self.x-.76)/.28)**2+((self.y-.35)/.48)**2))[...,None]
+                out+=palette*shadow*spill*.075*s
+                out*=1-.10*s*np.clip(((self.x-.5)/.75)**2+((self.y-.5)/.75)**2,0,1)[...,None]
         elif mode=='liquid_chrome':
             gray=np.power(lum,.59);cool=np.stack((gray*1.16+.015,gray*.99,gray*.91),-1);out=_mix(np.power(f,.76),cool,.30*s)
             accent=metal_accent*.45

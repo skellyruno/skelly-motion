@@ -10,6 +10,7 @@ import numpy as np
 from studio_media_probe import stamp, canonical_pts
 import studio_signature_finish as finish
 import studio_adaptive_finish as adaptive
+import studio_finish_edges as edges
 
 ACTIVE_MODES={'nocturnal_ritual','liquid_chrome','liminal_echo','skelly_signature'}
 MODES=ACTIVE_MODES|{'violet_editorial'}
@@ -123,7 +124,7 @@ class Direction:
         self.previous=None;self.mask_frames=0;self.last_luma=None;self.large_steps=0;self.detail=[]
         self.title_cache={}
         self.peaks=tuple(peaks);self.audio_evidence=audio_evidence;self.emblem=emblem;self.opening_allowed=opening_allowed;self.emblem_side={};self.emblem_frames=0
-        self.review=adaptive.ShotReview();self.depth_frames=0;self.depth_evidence='not requested';self.budget_sum=0.
+        self.review=adaptive.ShotReview();self.depth_frames=0;self.depth_evidence='not requested';self.budget_sum=0.;self.edge_frames=0;self.codec_evidence=None
 
     def title(self,frame,heading,sub,t,light=False):
         if not heading:return frame
@@ -280,7 +281,7 @@ class Direction:
         return result
 
     def report(self):
-        return dict(mode=self.cfg['mode'],frames=self.n,matte_frames=self.mask_frames,detail_score=round(float(np.mean(self.detail)),4) if self.detail else 0.,exposure_corrections=self.large_steps,music_evidence=self.audio_evidence,accent_frames=list(self.peaks),original_emblem_frames=self.emblem_frames,technical_review=self.review.report(),mean_effect_budget=round(self.budget_sum/max(1,self.review.frames),4),relative_depth_frames=self.depth_frames,relative_depth_evidence=self.depth_evidence,scope='Local picture composite; lighting and haze are artistic 2D effects, not reconstructed scene radiometry')
+        return dict(mode=self.cfg['mode'],frames=self.n,matte_frames=self.mask_frames,detail_score=round(float(np.mean(self.detail)),4) if self.detail else 0.,exposure_corrections=self.large_steps,music_evidence=self.audio_evidence,accent_frames=list(self.peaks),original_emblem_frames=self.emblem_frames,technical_review=self.review.report(),mean_effect_budget=round(self.budget_sum/max(1,self.review.frames),4),relative_depth_frames=self.depth_frames,relative_depth_evidence=self.depth_evidence,trimap_refined_frames=self.edge_frames,codec_review=self.codec_evidence,scope='Local picture composite; lighting and haze are artistic 2D effects, not reconstructed scene radiometry')
 
 
 def render_variants(base,at,n,outputs,w,h,*,cancel=lambda:None,model=None,depth_model=None,analysis_audio=None,phrase_boundaries=()):
@@ -308,11 +309,12 @@ def render_variants(base,at,n,outputs,w,h,*,cancel=lambda:None,model=None,depth_
         if n>180:depth_evidence='shot exceeds 6-second relative-depth budget; 2D atmosphere fallback'
         elif depth_model is not None or os.environ.get('SKELLYMOTION_DEPTH_MODELS'):
             from studio_scene_depth import RelativeDepth,TemporalDepth
-            depth_tracker=TemporalDepth(depth_model if depth_model is not None else RelativeDepth(),max_side=320)
+            depth_tracker=TemporalDepth(depth_model if depth_model is not None else RelativeDepth(),max_side=320,refine_edges=True)
             depth_evidence='relative inverse depth, not metric geometry'
     engines=[Direction(c,w,h,n,peaks=peaks if c.get('music_sync') or c.get('original_emblem') else (),audio_evidence=evidence if c.get('music_sync') or c.get('original_emblem') else 'not requested',emblem=art if c.get('original_emblem') else None,opening_allowed=at==0) for c in configs];procs=[];paths=[];logs=[];cap=cv.VideoCapture(str(base))
     for c,e in zip(configs,engines):
         if c.get('relative_depth') and c['mode'] in ('nocturnal_ritual','skelly_signature'):e.depth_evidence=depth_evidence
+    expected=[{} for _ in engines];sample_ticks=set(edges.review_points(n))
     try:
         if not cap.isOpened() or abs(cap.get(cv.CAP_PROP_FPS)-30)>.001 or not cap.set(cv.CAP_PROP_POS_FRAMES,at) or round(cap.get(cv.CAP_PROP_POS_FRAMES))!=at:raise ValueError('Evolution needs normalized 30fps footage')
         with tempfile.TemporaryDirectory(prefix='evolution-',dir=targets[0].parent) as tmp:
@@ -331,19 +333,26 @@ def render_variants(base,at,n,outputs,w,h,*,cancel=lambda:None,model=None,depth_
                         depth_tracker.reset()
                         for c,e in zip(configs,engines):
                             if c.get('relative_depth'):e.depth_evidence='relative depth with rejected frames; 2D fallback'
+                # Share the refined matte and preprocessing across alternatives.
+                refined,used=(edges.refine(f,matte) if matte is not None and any(c.get('adaptive_finish') and c['subject'] for c in configs) else (matte,False))
                 # Shared preprocessing: one blur or restoration per source frame, not per variant.
                 cleaned={}
-                for c,e,p in zip(configs,engines,procs):
+                for j,(c,e,p) in enumerate(zip(configs,engines,procs)):
                     key=c.get('restore_detail',False)
                     if key not in cleaned:cleaned[key]=finish.restore(f) if key else cv.GaussianBlur(f,(3,3),.55)
-                    p.stdin.write(e.frame(f,matte if c['subject'] else None,i,depth=depth if c.get('relative_depth') else None,cleaned=cleaned[key]).tobytes())
+                    chosen=refined if c.get('adaptive_finish') else matte
+                    if used and c.get('adaptive_finish') and c['subject']:e.edge_frames+=1
+                    result=e.frame(f,chosen if c['subject'] else None,i,depth=depth if c.get('relative_depth') else None,cleaned=cleaned[key])
+                    if i in sample_ticks:expected[j][i]=edges.thumbnail(result)
+                    p.stdin.write(result.tobytes())
             for p in procs:p.stdin.close()
             for p in procs:
                 if p.wait(timeout=120):raise RuntimeError('Evolution picture encode failed')
             from studio_sequence_quality import probe
-            for path in paths:
+            for j,path in enumerate(paths):
                 s=probe(path,'-show_streams')['streams'][0];packets=probe(path,'-select_streams','v:0','-show_packets','-show_entries','packet=pts')['packets']
                 if (s['width'],s['height'])!=(w,h) or not canonical_pts(packets,s['time_base'],n):raise RuntimeError('Evolution picture clock mismatch')
+                engines[j].codec_evidence=edges.codec_review(path,expected[j],cancel)
             cancel()
             if stamp(base)!=version or (needs_music and stamp(audio_path)!=audio_version):raise ValueError('Evolution source changed')
             from studio_atomic_publish import publish_staged

@@ -10,6 +10,7 @@ import studio_sequence as seq
 import studio_timeline as tl
 import studio_sequence_creative as creative
 import studio_sequence_shot_scan as scout
+from studio_semantic_schedule import select
 
 
 def cues(words):
@@ -53,7 +54,8 @@ def match(windows, phrases, model, request=None):
         negative=min(row[2*j+k]-scores[-1][2*j+k] for k in range(2))
         if margin<.7 or negative<.5:continue
         # Also reject if the same window scores better against a different cue.
-        cue_margin=min(row[2*j+k]-max((scores[h][2*j+k] for h in range(len(phrases)) if h!=i),default=-100) for k in range(2))
+        same_text=lambda p:' '.join(p[2].casefold().split())
+        cue_margin=min(row[2*j+k]-max((scores[h][2*j+k] for h in range(len(phrases)) if h!=i and same_text(phrases[h])!=same_text(phrases[i])),default=row[2*j+k]-1.) for k in range(2))
         if cue_margin<.25:continue
         key,off,n=valid[j];result.append({'asset':key,'offset':off,'length':n,'start':start,'end':end,'cue':text,'competitor_margin':round(margin,3),'negative_margin':round(negative,3),'cue_margin':round(cue_margin,3)})
     return result
@@ -98,12 +100,10 @@ def propose(state,assets,words,instruction,*,model=None,request=None):
     windows=scout.allocate(groups)
     try:matches=match(windows,phrases,model,request)
     except (ValueError,RuntimeError,OSError,TypeError,AttributeError,subprocess.TimeoutExpired):return empty('Local semantic inference failed; original edit preserved.')
-    occupied=protected_intervals(state,spoken);used=set();ids={x['id'] for x in state['layers']};actions=[];evidence=[]
-    for row in sorted(matches,key=lambda r:(-r['competitor_margin'],r['start'])):
-        if len(actions)>=min(6,seq.MAX_LAYERS-len(state['layers'])):break
-        key,n=row['asset'],row['length'];at=max(15,min(total-n-15,round(row['start']*30)-6))
-        if key in used or at+n>total-15 or at<15 or not at<=round(row['start']*30)<at+n or any(at<hi+6 and at+n+6>lo for lo,hi in occupied):continue
-        ident=next('semantic-'+str(i) for i in range(1,1000) if 'semantic-'+str(i) not in ids);ids.add(ident);used.add(key);occupied.append((at,at+n))
+    occupied=protected_intervals(state,spoken);ids={x['id'] for x in state['layers']};actions=[];evidence=[]
+    for at,row in select(matches,total,occupied,min(6,seq.MAX_LAYERS-len(state['layers']))):
+        key,n=row['asset'],row['length']
+        ident=next('semantic-'+str(i) for i in range(1,1000) if 'semantic-'+str(i) not in ids);ids.add(ident)
         actions.append({'op':'put','layer':{'id':ident,'kind':'visual','asset':key,'at':at,'length':n,'offset':row['offset'],'fade':3}});evidence.append({**row,'at_seconds':at/30})
     if not actions:return empty('No sufficiently distinct semantic match outside protected regions. No changes proposed.')
     action={'op':'batch','actions':sorted(actions,key=lambda a:a['layer']['at'])};candidate=seq.apply(state,action,assets)

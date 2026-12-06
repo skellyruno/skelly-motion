@@ -26,3 +26,12 @@ def test_alternate_windows_compare_distinct_sources(tmp_path):
     rows=semantic.match(windows,[(1.,2.,'closeup knobs')],tmp_path,req)
     assert len(rows)==1 and rows[0]['asset']=='a' and rows[0]['offset']==150 and rows[0]['competitor_margin']==6.
     assert not semantic.match(windows[:2],[(1.,2.,'closeup knobs')],tmp_path,req)
+
+
+@pytest.mark.skipif(not shutil.which('ffmpeg'),reason='FFmpeg required')
+def test_repeated_phrase_is_not_its_own_negative(tmp_path):
+    path=tmp_path/'fixture.mp4';subprocess.run(['ffmpeg','-v','error','-y','-f','lavfi','-i','testsrc2=s=160x90:r=30:d=3','-c:v','libx264','-threads','1',str(path)],check=True)
+    windows=[('a',path,0,60),('b',path,15,60)]
+    phrases=[(1.,2.,'moon light'),(5.,6.,'Moon light')]
+    rows=semantic.match(windows,phrases,tmp_path,lambda *a,**k:{'scores':[[25,24,17,17],[25,24,17,17],[12,12,12,12]]})
+    assert len(rows)==2 and all(r['asset']=='a' for r in rows)

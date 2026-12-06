@@ -109,6 +109,7 @@ def test_r62_adaptive_review_and_relative_depth(tmp_path,monkeypatch):
     rows=render_variants(a['source']['path'],0,24,[({'mode':'skelly_signature','subject':False,'adaptive_finish':True,'relative_depth':True},out)],160,90,depth_model=DepthFixture())
     r=rows[0];assert r['relative_depth_frames']==24 and r['technical_review']['frames']==24 and 0<r['mean_effect_budget']<=1
     assert out.is_file()
+    assert len(r['codec_review']['samples'])==3 and not r['codec_review']['needs_review']
     with pytest.raises(ValueError):config({'mode':'skelly_signature','relative_depth':'yes'})
 
 

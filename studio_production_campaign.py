@@ -7,6 +7,7 @@ from pathlib import Path
 import math
 from studio_take_optimizer import optimize
 from studio_production_selection import reference_status, suggestions
+from studio_narrative_finish import reference_transitions
 
 
 def campaign(board, state, assets, review):
@@ -88,5 +89,5 @@ def campaign(board, state, assets, review):
     return {'shots':rows,'selected':sum(r['status']=='selected' for r in rows),'suggested':sum(r['status']=='suggested' for r in rows),
             'unresolved':sum(r['status'] in ('unresolved','stale') for r in rows),'protected':sum(r['status']=='protected' for r in rows),
             'missing_character':sum(not r['character'] for r in rows),'missing_location':sum(not r['location'] for r in rows),
-            'selected_reuse':reuse,'ready_frames':ready,'optimization':optimization,'suggestions':suggestions({'shots':rows}),
+            'selected_reuse':reuse,'reference_transitions':reference_transitions(shots,refs),'ready_frames':ready,'optimization':optimization,'suggestions':suggestions({'shots':rows}),
             'notice':'Advisory only. Missing references may be intentional; no identity, lip-sync, generation or artistic-quality inference. No edits applied.'}

@@ -12,7 +12,7 @@ def terms(value):
 
 def protected_intervals(state, spoken):
     # Protect intentional edits to the picture, transitions, and existing overlays.
-    spans = [(x['at'], x['at']+x['length']) for x in state['layers'] if x['kind']=='visual']
+    spans = [(x['at'], x['at']+x['length']) for x in state['layers'] if x['kind'] not in ('music','stem','sfx')]
     cursor = 0
     for p in state['base']['pieces']:
         if p['asset']!='source' or (p['audio'] is not None and (p['audio']!='source' or p['start']!=p['audio_start'])):

@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 import numpy as np
 from studio_music_shot_clock import boundary
+from studio_narrative_finish import narrative,shot_order
 
 RATE=16000
 HOP=160
@@ -155,6 +156,7 @@ def plan(samples,style='narrative',lyrics=()):
             target=boundary(p,b,desired,anchors,lines)
             shots.append({'id':len(shots)+1,'section':sec['id'],'start':p,'end':target,'framing':framing[len(shots)%len(framing)],'motion':('restrained','flow','accent')[min(2,int(sec['activity']*3))], 'review_lyric_split':any(l['start']<target<l['end'] for l in lines)})
             p=target
+    arc=narrative(shots,sections,lines,total)
     # Shared, deterministic 30fps effect controls, independent of the rendering backend.
     pos=np.minimum(np.arange(total)*100/FPS,len(e)-1)
     controls=np.column_stack([np.interp(pos,np.arange(len(e)),v[:,i]) for i in range(4)])
@@ -164,7 +166,7 @@ def plan(samples,style='narrative',lyrics=()):
     # No strobe or extreme camera shake. Values are suggestions, not applied effects.
     effects=np.round(np.column_stack((1+.035*beat+.025*controls[:,1],.15*controls[:,3],.08*controls[:,2],beat)),4)
     return {'schema':1,'fps':FPS,'frames':total,'style':style,'rhythm':r,'sections':sections,'shots':shots,'lyrics':lines,
-            'effect_channels':['scale','glow','chromatic','beat_pulse'],'effect_frames':effects.tolist(),
+            'narrative':arc,'effect_channels':['scale','glow','chromatic','beat_pulse'],'effect_frames':effects.tolist(),
             'notice':'Estimated tempo, section similarity and shot proposals; no semantic or lyric alignment inference. No edits applied.'}
 
 
@@ -258,8 +260,11 @@ def cutaway_actions(result,state,assets,*,quality_scan=None,finish=False):
             for k,(_,off,n) in measured.items():
                 value=compare(samples(assets[k],off,n),refs)
                 if value is not None:palette[k]=value
-    for s in result['shots']:
-        if len(actions)>=min(6,max(0,12-len(state['layers']))):break
+    budget=min(6,max(0,12-len(state['layers'])))
+    eligible=[s for s in result['shots'] if not s['review_lyric_split'] and s['end']-s['start']>=24 and result['timeline_start']+s['end']<=state['base']['frames'] and not any(result['timeline_start']+s['start']<hi and result['timeline_start']+s['end']>lo for lo,hi in occupied)]
+    ordered=shot_order(eligible,min(budget,len(candidates))) if result.get('lyrics') else eligible
+    for s in ordered:
+        if len(actions)>=budget:break
         if s['review_lyric_split']:continue
         a=result['timeline_start']+s['start'];b=result['timeline_start']+s['end'];n=b-a
         if n<24 or b>state['base']['frames'] or any(a<hi and b>lo for lo,hi in occupied):continue
@@ -295,5 +300,5 @@ def cutaway_actions(result,state,assets,*,quality_scan=None,finish=False):
                 marks.append(best[1])
             layer['effects']=[{'frame':lo+i,'glow':round(float(values[i,0]),4),'chromatic':round(float(values[i,1]),4)} for i in sorted(marks)]
         actions.append({'op':'put','layer':layer})
-    if quality_scan is not None:result['take_evidence']=evidence
-    return actions
+    if quality_scan is not None:result['take_evidence']=sorted(evidence,key=lambda r:r['at'])
+    return sorted(actions,key=lambda r:r['layer']['at'])

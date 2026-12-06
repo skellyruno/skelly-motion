@@ -11,6 +11,7 @@ import studio_timeline as tl
 import studio_sequence_creative as creative
 import studio_sequence_shot_scan as scout
 from studio_semantic_schedule import select
+from studio_narrative_finish import spread_phrases
 
 
 def cues(words):
@@ -21,7 +22,7 @@ def cues(words):
         group.append(w)
         if str(w['text']).endswith(('.', '?','!')):out.append(group);group=[]
     if group:out.append(group)
-    return [(float(g[0]['start']),float(g[-1]['end']),' '.join(str(w['text']) for w in g)) for g in out if len(terms(' '.join(str(w['text']) for w in g)))>=2][:16]
+    return spread_phrases([(float(g[0]['start']),float(g[-1]['end']),' '.join(str(w['text']) for w in g)) for g in out if len(terms(' '.join(str(w['text']) for w in g)))>=2])
 
 
 def match(windows, phrases, model, request=None):

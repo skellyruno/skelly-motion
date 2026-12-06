@@ -8,7 +8,8 @@ def mix_pcm(args, filters, path, frames, run, probe, cancel=lambda:None):
     path=Path(path);graph=path.with_suffix('.graph.txt')
     if path.exists() or graph.exists():raise FileExistsError(path)
     graph.write_text(';'.join(filters),encoding='utf-8')
-    run([*args,'-filter_complex_threads','1','-filter_complex_script',str(graph),'-map','[aout]','-vn','-c:a','pcm_f32le','-ar','48000','-ac','2',str(path)],cancel)
+    from studio_edit import graph_file_args
+    run([*args,'-filter_complex_threads','1',*graph_file_args(str(graph)),'-map','[aout]','-vn','-c:a','pcm_f32le','-ar','48000','-ac','2',str(path)],cancel)
     cancel();ss=probe(path,'-show_streams')['streams']
     if len(ss)!=1 or ss[0].get('codec_name')!='pcm_f32le' or ss[0].get('time_base')!='1/48000' or ss[0].get('sample_rate')!='48000' or ss[0].get('channels')!=2 or int(ss[0].get('duration_ts',-1))!=frames*1600:
         raise RuntimeError('Mixed audio clock mismatch')

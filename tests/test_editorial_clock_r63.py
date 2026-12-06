@@ -19,3 +19,13 @@ def test_actual_pcm_mix_clock(tmp_path):
 def test_phrase_priority_does_not_replace_attack():
     assert cue_priority(100,.6,[100])>cue_priority(101,.6,[100])>cue_priority(110,.6,[100])
     assert cue_priority(100,.6,[])==.6
+
+
+def test_prepass_uses_shared_graph_option(tmp_path,monkeypatch):
+    import studio_edit
+    monkeypatch.setattr(studio_edit,'ffmpeg_major',lambda:8)
+    def run(args,cancel):
+        assert '-/filter_complex' in args and '-filter_complex_script' not in args
+    def probe(path,*args):
+        return {'streams':[dict(codec_name='pcm_f32le',time_base='1/48000',sample_rate='48000',channels=2,duration_ts=38400)]}
+    mix_pcm([],['anull[aout]'],tmp_path/'mix.wav',24,run,probe)

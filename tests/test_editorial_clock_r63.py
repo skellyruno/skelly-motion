@@ -29,3 +29,16 @@ def test_prepass_uses_shared_graph_option(tmp_path,monkeypatch):
     def probe(path,*args):
         return {'streams':[dict(codec_name='pcm_f32le',time_base='1/48000',sample_rate='48000',channels=2,duration_ts=38400)]}
     mix_pcm([],['anull[aout]'],tmp_path/'mix.wav',24,run,probe)
+
+
+def test_sequence_accent_budget(tmp_path,monkeypatch):
+    import studio_signature_finish as finish
+    from studio_editorial_clock import plan_accents
+    p=tmp_path/'mix.wav';p.write_bytes(b'fixture')
+    def measure(audio,at,n,cancel):
+        return ([dict(time=95/30,strength=.6)] if at==0 else [dict(time=36/30,strength=.95)]),'source audio attacks'
+    monkeypatch.setattr(finish,'measure_cues',measure)
+    shots=[dict(id='a',at=0,length=120),dict(id='b',at=120,length=120)]
+    # 61 frames apart: prefer the stronger measured transient globally.
+    plans=plan_accents(p,shots,[])
+    assert plans['a'][0]==[] and plans['b'][0]==[36]

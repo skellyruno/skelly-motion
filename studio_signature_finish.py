@@ -33,7 +33,7 @@ def select_accents(cues, frames, *, boundaries=()):
     return sorted(selected)
 
 
-def analyze(base, at, frames, cancel=lambda: None, *, boundaries=()):
+def measure_cues(base, at, frames, cancel=lambda: None):
     from studio_mv_music import cues
     cancel()
     try:
@@ -49,8 +49,13 @@ def analyze(base, at, frames, cancel=lambda: None, *, boundaries=()):
         return [], 'incomplete source audio'
     if not len(samples) or np.max(np.abs(samples)) < .001:
         return [], 'silent source audio'
-    peaks = select_accents(cues(samples), frames, boundaries=boundaries)
-    return peaks, 'source audio attacks' if peaks else 'no qualified source attacks'
+    return cues(samples), 'source audio attacks'
+
+
+def analyze(base, at, frames, cancel=lambda: None, *, boundaries=()):
+    measured,evidence=measure_cues(base,at,frames,cancel)
+    peaks=select_accents(measured,frames,boundaries=boundaries)
+    return peaks, ('no qualified source attacks' if evidence=='source audio attacks' and not peaks else evidence)
 
 
 def envelope(i, peaks, radius=12):

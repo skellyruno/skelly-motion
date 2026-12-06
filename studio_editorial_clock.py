@@ -30,3 +30,27 @@ def cue_priority(frame,strength,boundaries):
     # Prefer a measured attack near a phrase boundary; never shift the attack.
     distance=min(abs(frame-f) for f in boundaries)
     return strength+.15*max(0,1-distance/6)
+
+
+def plan_accents(audio,shots,boundaries,cancel=lambda:None):
+    """One global sparse accent budget for every music-aware editorial shot."""
+    from studio_signature_finish import measure_cues
+    from studio_media_probe import stamp
+    version=stamp(audio);candidates=[];plans={};caps={}
+    for x in shots:
+        cancel();ident=x['id'];at=x['at'];n=x['length']
+        cues,evidence=measure_cues(audio,at,n,cancel);plans[ident]=([],evidence);caps[ident]=min(5,max(1,n//120))
+        for c in cues:
+            frame=round(c['time']*30);strength=c['strength']
+            if not math.isfinite(strength) or not .45<=strength<=1 or not 36<=frame<n-24:continue
+            candidates.append((cue_priority(at+frame,strength,boundaries),at+frame,ident,frame))
+    used=[]
+    for _,absolute,ident,local in sorted(candidates,key=lambda c:(-c[0],c[1],c[2])):
+        peaks,_=plans[ident]
+        if len(peaks)>=caps[ident] or any(abs(absolute-old)<72 for old in used):continue
+        peaks.append(local);used.append(absolute)
+    for ident,(peaks,evidence) in plans.items():
+        plans[ident]=(sorted(peaks),'sequence-wide '+evidence if peaks else ('sequence-wide no qualified source attacks' if evidence=='source audio attacks' else evidence))
+    cancel()
+    if stamp(audio)!=version:raise ValueError('Mixed audio changed during cue analysis')
+    return plans

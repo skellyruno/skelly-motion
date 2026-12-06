@@ -11,6 +11,7 @@ from studio_media_probe import stamp, canonical_pts
 import studio_signature_finish as finish
 import studio_adaptive_finish as adaptive
 import studio_finish_edges as edges
+import studio_scene_polish as polish
 
 ACTIVE_MODES={'nocturnal_ritual','liquid_chrome','liminal_echo','skelly_signature'}
 MODES=ACTIVE_MODES|{'violet_editorial'}
@@ -63,11 +64,11 @@ class Matte:
     """
     def __init__(self,model,region):
         self.model=model;self.region=region;self.gray=None;self.prev=None;self.misses=0;self.i=0
-        self.fresh=0;self.warped=0;self.rejected=0;self.cuts=0;self.reused=0;self.last_area=None
+        self.fresh=0;self.warped=0;self.rejected=0;self.cuts=0;self.reused=0;self.last_area=None;self.discontinuities=0
         self.lut=np.rint(255*(np.arange(256)/255)**.60).astype(np.uint8)
 
     def update(self,frame):
-        h,w=frame.shape[:2];sw=320;sh=max(32,round(h*sw/w));small=cv.resize(frame,(sw,sh),interpolation=cv.INTER_AREA)
+        h,w=frame.shape[:2];scale=320/max(h,w);sw=max(32,round(w*scale));sh=max(32,round(h*scale));small=cv.resize(frame,(sw,sh),interpolation=cv.INTER_AREA)
         lifted=cv.LUT(cv.GaussianBlur(small,(3,3),.6),self.lut) if cv.cvtColor(small,cv.COLOR_BGR2GRAY).mean()<65 else small
         gray=cv.cvtColor(lifted,cv.COLOR_BGR2GRAY);prior=None;cut=False
         if self.gray is not None:
@@ -95,6 +96,9 @@ class Matte:
             competing=len(ids)>1 and stats[ids[1],cv.CC_STAT_AREA]>=.45*stats[ids[0],cv.CC_STAT_AREA]
             trusted=bool(ids and .003<=area<=.68 and strong>=max(.001,.12*area) and not competing)
             if competing:prior=None
+            if trusted and prior is not None and not polish.continuity_ok(prior,p):
+                # A valid mask can still be the wrong spatial subject; clear history.
+                trusted=False;prior=None;self.discontinuities+=1
             if trusted:
                 support=cv.dilate((lab==ids[0]).astype(np.uint8),np.ones((7,7),np.uint8));p*=support
                 if prior is not None:
@@ -117,17 +121,20 @@ def _mix(a,b,t):return a*(1-t)+b*t
 class Direction:
     def __init__(self,cfg,w,h,n,*,peaks=(),audio_evidence='not requested',emblem=None,opening_allowed=True):
         self.cfg=config(cfg);self.w=w;self.h=h;self.n=n;self.center=np.array([.5,.5],np.float32);self.history=deque(maxlen=13)
-        self.yy,self.xx=np.mgrid[0:h,0:w].astype(np.float32);self.x=self.xx/w;self.y=self.yy/h
+        self.xx,self.yy=np.meshgrid(np.arange(w,dtype=np.float32),np.arange(h,dtype=np.float32));self.x=self.xx/w;self.y=self.yy/h
         self.sx=cv.resize(self.x,(max(16,w//4),max(16,h//4)));self.sy=cv.resize(self.y,(max(16,w//4),max(16,h//4)))
         rng=np.random.default_rng(self.cfg['seed']);noise=rng.random((18,32),dtype=np.float32)
         self.cloud=cv.resize(noise,(max(16,w//4),max(16,h//4)),interpolation=cv.INTER_CUBIC);self.phase=float(rng.uniform(0,6.28))
         self.previous=None;self.mask_frames=0;self.last_luma=None;self.large_steps=0;self.detail=[]
         self.title_cache={}
         self.peaks=tuple(peaks);self.audio_evidence=audio_evidence;self.emblem=emblem;self.opening_allowed=opening_allowed;self.emblem_side={};self.emblem_frames=0
-        self.review=adaptive.ShotReview();self.depth_frames=0;self.depth_evidence='not requested';self.budget_sum=0.;self.edge_frames=0;self.codec_evidence=None
+        self.review=adaptive.ShotReview();self.depth_frames=0;self.depth_evidence='not requested';self.budget_sum=0.;self.edge_frames=0;self.codec_evidence=None;self.visibility_recovery=0.;self.graphic_cache={};self.graphic_positions={};self.deferred_title=None
 
     def title(self,frame,heading,sub,t,light=False):
         if not heading:return frame
+        if self.cfg.get('adaptive_finish') and self.cfg['mode']!='violet_editorial':
+            # Composite after the virtual camera move, not inside it.
+            self.deferred_title=(heading,sub,t);return frame
         key=(heading,sub,light)
         if key not in self.title_cache:
             from PIL import Image,ImageFont,ImageDraw
@@ -145,7 +152,8 @@ class Direction:
 
     def frame(self,frame,matte,i,*,depth=None,cleaned=None):
         h,w=self.h,self.w;mode=self.cfg['mode'];s=self.cfg['strength'];p=i/max(1,self.n-1);t=i/30
-        clean=cleaned if cleaned is not None else (finish.restore(frame) if self.cfg.get('restore_detail') else cv.GaussianBlur(frame,(3,3),.55));f=clean.astype(np.float32)/255;lum=f@np.array([.0722,.7152,.2126],np.float32)
+        self.deferred_title=None
+        clean=cleaned if cleaned is not None else (finish.restore(frame) if self.cfg.get('restore_detail') else cv.GaussianBlur(frame,(3,3),.55));f=clean.astype(np.float32)/255;lum=cv.transform(f,np.array([[.0722,.7152,.2126]],np.float32))
         decision=self.review.observe(frame,matte)
         budget=decision['budget'] if self.cfg.get('adaptive_finish') else 1.
         self.budget_sum+=budget
@@ -226,11 +234,12 @@ class Direction:
                 dy=np.cos(self.x*15-t*1.1)*h*.012*accent*s
                 refract=cv.remap(out,self.xx+dx,self.yy+dy,cv.INTER_LINEAR,borderMode=cv.BORDER_REFLECT_101)
                 # Distortion lives mostly in the environment, not across the face.
-                out=_mix(out,refract,(1-alpha)*accent*.9)
+                out=_mix(out,refract,(1-alpha)*accent*(.36 if self.cfg.get('adaptive_finish') else .9))
                 smooth=cv.GaussianBlur(gray,(0,0),max(1.,w/180));metal=(.5+.5*np.sin(smooth*7+self.x*10-self.y*9+t*.8))**2
                 chromed=np.stack((.10+.65*metal,.09+.57*metal,.08+.52*metal),-1)
-                out=_mix(out,chromed,alpha*accent*s*.58)
+                out=_mix(out,chromed,alpha*accent*s*(.22 if self.cfg.get('adaptive_finish') else .58))
                 out+=palette*(1-alpha)*accent*.035
+            if self.cfg.get('adaptive_finish'):out=_mix(out,f,alpha*.48*s)
             out=self.title(out,self.cfg['heading'],'03 / REFRACTED SIGNAL',max(opening,closing),False)
         if mode in ('liminal_echo','skelly_signature'):
             if mode=='liminal_echo':
@@ -250,6 +259,8 @@ class Direction:
                 highlight=np.clip((lum-.35)*2,0,1)[...,None]*alpha
                 out=_mix(out,np.power(lum,.75)[...,None]*np.array([1.12,1.0,.94],np.float32),highlight*metal_accent*.24*s)
             out=self.title(out,self.cfg['heading'],'SKELLY / AFTER DARK' if mode=='skelly_signature' else '04 / LIMINAL HORROR',max(opening,closing),False)
+        if self.cfg.get('adaptive_finish') and mode!='violet_editorial':
+            out,restored=polish.safe_grade(f,out,a if good else None,s);self.visibility_recovery+=restored
         # A gentle gesture-responsive push-in follows stable matte centroid.
         # It is modest and independent of subject identity or skeletal joints.
         if mode in ('nocturnal_ritual','liminal_echo','skelly_signature') and good:
@@ -258,21 +269,32 @@ class Direction:
             m=np.array([[z,0,(.5-cx)*w*min(.32,z-1)-(z-1)*w/2],[0,z,(.5-cy)*h*min(.24,z-1)-(z-1)*h/2]],np.float32)
             out=cv.warpAffine(out,m,(w,h),flags=cv.INTER_LINEAR,borderMode=cv.BORDER_REFLECT_101)
             a=cv.warpAffine(a,m,(w,h),flags=cv.INTER_LINEAR,borderMode=cv.BORDER_CONSTANT)
+            if depth is not None:depth=cv.warpAffine(depth,m,(w,h),flags=cv.INTER_LINEAR,borderMode=cv.BORDER_REFLECT_101)
         out*=1-.45*closing
         if self.emblem is not None:
             if self.opening_allowed and i<min(36,self.n):
                 opacity=ease(i/4)*ease((min(36,self.n)-i)/10)
                 color=_mix(np.ones(3,np.float32)*.94,palette,ease((i-8)/18))
-                out=finish.place_emblem(out,self.emblem,color,opacity,'center')
+                out=polish.animated_emblem(out,self.emblem,color,opacity,'center',ease(i/25)) if self.cfg.get('adaptive_finish') else finish.place_emblem(out,self.emblem,color,opacity,'center')
                 if opacity>0:self.emblem_frames+=1
             else:
                 peak=next((p for p in self.peaks if abs(i-p)<12),None)
                 if peak is not None and good:
                     if peak not in self.emblem_side:self.emblem_side[peak]=finish.emblem_side(out,a)
-                    out=finish.place_emblem(out,self.emblem,palette,.65*finish.envelope(i,[peak]),self.emblem_side[peak],a)
+                    pulse=finish.envelope(i,[peak]);side=self.emblem_side[peak]
+                    out=polish.animated_emblem(out,self.emblem,palette,.65*pulse,side,pulse,a,depth) if self.cfg.get('adaptive_finish') else finish.place_emblem(out,self.emblem,palette,.65*pulse,side,a)
                     self.emblem_frames+=1
+        if self.deferred_title is not None:
+            heading,sub,opacity=self.deferred_title;key=(heading,sub)
+            if key not in self.graphic_cache:self.graphic_cache[key]=polish.graphic_plate(w,h,heading,sub,palette)
+            plate=self.graphic_cache[key]
+            if plate is not None and opacity>.005:
+                # Freeze a placement for each opening/closing title, not every frame.
+                event=(key,i>=self.n//2)
+                if event not in self.graphic_positions:self.graphic_positions[event]=polish.graphic_position(out,plate,a if good else None)
+                out=polish.composite_plate(out,plate,self.graphic_positions[event],opacity)
         # Limit effect-created global exposure jumps; never claim photosensitivity certification.
-        mean=float((out@np.array([.0722,.7152,.2126],np.float32)).mean())
+        mean=float(cv.transform(out,np.array([[.0722,.7152,.2126]],np.float32)).mean())
         if self.last_luma is not None and abs(mean-self.last_luma)>.10:
             self.large_steps+=1;limit=self.last_luma+float(np.clip(mean-self.last_luma,-.10,.10));out*=max(.1,limit)/max(.1,mean);mean=limit
         self.last_luma=mean
@@ -281,10 +303,10 @@ class Direction:
         return result
 
     def report(self):
-        return dict(mode=self.cfg['mode'],frames=self.n,matte_frames=self.mask_frames,detail_score=round(float(np.mean(self.detail)),4) if self.detail else 0.,exposure_corrections=self.large_steps,music_evidence=self.audio_evidence,accent_frames=list(self.peaks),original_emblem_frames=self.emblem_frames,technical_review=self.review.report(),mean_effect_budget=round(self.budget_sum/max(1,self.review.frames),4),relative_depth_frames=self.depth_frames,relative_depth_evidence=self.depth_evidence,trimap_refined_frames=self.edge_frames,codec_review=self.codec_evidence,scope='Local picture composite; lighting and haze are artistic 2D effects, not reconstructed scene radiometry')
+        return dict(mode=self.cfg['mode'],frames=self.n,matte_frames=self.mask_frames,detail_score=round(float(np.mean(self.detail)),4) if self.detail else 0.,exposure_corrections=self.large_steps,music_evidence=self.audio_evidence,accent_frames=list(self.peaks),original_emblem_frames=self.emblem_frames,technical_review=self.review.report(),mean_effect_budget=round(self.budget_sum/max(1,self.review.frames),4),relative_depth_frames=self.depth_frames,relative_depth_evidence=self.depth_evidence,trimap_refined_frames=self.edge_frames,codec_review=self.codec_evidence,mean_visibility_recovery=round(self.visibility_recovery/max(1,self.n),4),scope='Local picture composite; lighting and haze are artistic 2D effects, not reconstructed scene radiometry')
 
 
-def render_variants(base,at,n,outputs,w,h,*,cancel=lambda:None,model=None,depth_model=None,analysis_audio=None,phrase_boundaries=()):
+def render_variants(base,at,n,outputs,w,h,*,cancel=lambda:None,model=None,depth_model=None,analysis_audio=None,phrase_boundaries=(),planned_accents=None):
     """One canonical decode and shared mask inference across reviewed alternatives."""
     if type(at) is not int or at<0 or type(n) is not int or not 24<=n<=MAX_FRAMES or any(type(v) is not int or v%2 or not 32<=v<=1920 for v in (w,h)) or not 1<=len(outputs)<=4:raise ValueError('Invalid evolution shot budget')
     base=Path(base);version=stamp(base);configs=[config(c) for c,_ in outputs];targets=[Path(p).absolute() for _,p in outputs]
@@ -299,7 +321,10 @@ def render_variants(base,at,n,outputs,w,h,*,cancel=lambda:None,model=None,depth_
     audio_path=Path(analysis_audio) if analysis_audio is not None else base
     audio_version=stamp(audio_path) if needs_music else None
     local_boundaries=tuple(f-at for f in phrase_boundaries if at<=f<at+n)
-    peaks,evidence=finish.analyze(audio_path,at,n,cancel,boundaries=local_boundaries) if needs_music else ([], 'not requested')
+    if needs_music and planned_accents is not None:
+        peaks,evidence=planned_accents
+        if len(peaks)>5 or any(type(k) is not int or not 36<=k<n-24 for k in peaks) or any(b-a<72 for a,b in zip(peaks,peaks[1:])):raise ValueError('Invalid planned accents')
+    else:peaks,evidence=finish.analyze(audio_path,at,n,cancel,boundaries=local_boundaries) if needs_music else ([], 'not requested')
     if needs_music and analysis_audio is not None:evidence='mixed timeline PCM: '+evidence
     art=finish.load_original() if any(c.get('original_emblem') for c in configs) else None
     want_depth=any(c.get('relative_depth') and c['mode'] in ('nocturnal_ritual','skelly_signature') for c in configs)
@@ -363,9 +388,11 @@ def render_variants(base,at,n,outputs,w,h,*,cancel=lambda:None,model=None,depth_
             if p.poll() is None:p.kill();p.wait()
             if p.stdin and not p.stdin.closed:p.stdin.close()
         for log in logs:log.close()
-    evidence={'model':'verified person probability' if tracker else 'not configured; subject effects bypassed','fresh':tracker.fresh if tracker else 0,'warped':tracker.warped if tracker else 0,'rejected':tracker.rejected if tracker else 0,'short_recovery':tracker.reused if tracker else 0,'cuts':tracker.cuts if tracker else 0}
-    return [dict(e.report(),subject_evidence=evidence,phrase_boundary_count=len(local_boundaries) if c.get('music_sync') or c.get('original_emblem') else 0) for c,e in zip(configs,engines)]
+    evidence={'model':'verified person probability' if tracker else 'not configured; subject effects bypassed','fresh':tracker.fresh if tracker else 0,'warped':tracker.warped if tracker else 0,'rejected':tracker.rejected if tracker else 0,'short_recovery':tracker.reused if tracker else 0,'cuts':tracker.cuts if tracker else 0,'spatial_discontinuities':tracker.discontinuities if tracker else 0}
+    reports=[dict(e.report(),subject_evidence=evidence,phrase_boundary_count=len(local_boundaries) if c.get('music_sync') or c.get('original_emblem') else 0) for c,e in zip(configs,engines)]
+    comparison=polish.compare_reports(reports)
+    return [dict(r,variant_comparison=comparison) for r in reports]
 
 
-def render(base,layer,output,width,height,*,cancel=lambda:None,model=None,analysis_audio=None,phrase_boundaries=()):
-    return render_variants(base,layer['at'],layer['length'],[(layer,output)],width,height,cancel=cancel,model=model,analysis_audio=analysis_audio,phrase_boundaries=phrase_boundaries)[0]
+def render(base,layer,output,width,height,*,cancel=lambda:None,model=None,analysis_audio=None,phrase_boundaries=(),planned_accents=None):
+    return render_variants(base,layer['at'],layer['length'],[(layer,output)],width,height,cancel=cancel,model=model,analysis_audio=analysis_audio,phrase_boundaries=phrase_boundaries,planned_accents=planned_accents)[0]

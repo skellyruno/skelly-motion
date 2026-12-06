@@ -17,3 +17,11 @@ def test_unique_source_and_limit():
     assert [at for at,_ in select(rows,240,[])]==[90,150]
     assert [at for at,_ in select(rows,240,[],1)]==[90]
     assert select(rows,240,[],0)==[]
+
+
+def test_alternate_lead_recovers_protected_cue():
+    # Nominal starts at 90, but its 6-frame guard overlaps [0,90).
+    rows=[row('a',90,30,2)]
+    chosen=select(rows,200,[(0,90)])
+    assert len(chosen)==1 and chosen[0][0]==96
+    assert chosen[0][0]<=round(rows[0]['start']*30)<chosen[0][0]+30

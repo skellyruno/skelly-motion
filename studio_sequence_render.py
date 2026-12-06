@@ -121,15 +121,16 @@ def render(state,assets,target,*,width=1280,height=720,cancel=lambda:None,progre
         mix=[voice]+audio
         filters.append(''.join(f'[{x}]' for x in mix)+f'amix=inputs={len(mix)}:normalize=0,alimiter=limit=0.95:level=0:latency=1,aresample=48000,apad,atrim=end_sample={samples},asetpts=N/SR/TB[aout]')
         if pending:
-            from studio_editorial_clock import mix_pcm,phrase_points
+            from studio_editorial_clock import mix_pcm,phrase_points,plan_accents
             mix_tail=filters[mix_start:]
             mixed=mix_pcm(audio_args,audio_only+mix_tail,tmp/'editorial-mix.wav',total,run,quality.probe,cancel)
             boundaries=phrase_points(timed_words,total)
+            plans=plan_accents(mixed,[x for _,x,_ in pending],boundaries,cancel)
             # Reuse the exact mix, rather than remixing after picture analysis.
             filters=[f for f in filters[:mix_start] if f not in audio_main]
             args+=['-i',str(mixed)];filters.append(f'[{idx}:a]asetpts=N/SR/TB[aout]');idx+=1
             for slot,x,shot in pending:
-                cancel();editorial_layers[slot]={'id':x['id'],**editorial.render(base,x,shot,width,height,cancel=cancel,analysis_audio=mixed,phrase_boundaries=boundaries)}
+                cancel();editorial_layers[slot]={'id':x['id'],**editorial.render(base,x,shot,width,height,cancel=cancel,analysis_audio=mixed,phrase_boundaries=boundaries,planned_accents=plans[x['id']])}
         analog_report=None
         if 'analog_ritual' in state:
             extra,parts,video,analog_report=analog.graph(state,video,idx,width,height,tmp);args+=extra;filters.extend(parts)

@@ -46,11 +46,12 @@ def compare(saved,assets,shot_id,version,*,cancel=lambda:None):
         if stamp(path)!=before or version(assets,row['asset'],row['offset'],row['length'])!=row['version']:raise ValueError('Comparison source changed during decode')
         checked.append((row,before));return frames
     def cell(frame,col,y):sheet.paste(Image.fromarray(frame),(6+col*(W+6),y+24))
-    neighbors=[]
+    neighbors=[];neural_neighbors=[];neural_edges={}
     for side,ident,t,shared in continuity.adjacent(saved,shot):
         frames=read(t,t['length'])
         edge=frames[-3:] if side=='before' else frames[:3]
         neighbors.append((side,ident,continuity.signature(edge),shared))
+        neural_neighbors.append((side,ident,shared,list(frames[-2:] if side=='before' else frames[:2])))
     for i,r in enumerate(assigned):
         f=read(r)[0];reference_frames.append((r,f));y=8+(i//3)*(H+44);col=i%3
         draw.text((6+col*(W+6),y+5),f'Reference {i+1} / {r["kind"]}',fill=(215,236,220),font=font);cell(f,col,y)
@@ -62,10 +63,11 @@ def compare(saved,assets,shot_id,version,*,cancel=lambda:None):
         draw.text((6,y+5),f'Take {t["id"]} / {label}'+(' / selected' if shot['selected']==t['id'] else ''),fill=(215,236,220),font=font)
         indexes=[min(len(frames)-1,int(len(frames)*p)) for p in (1/6,.5,5/6)]
         take_frames.append((t['id'],[frames[j].copy() for j in indexes]))
+        if neural_neighbors:neural_edges[t['id']]=(list(frames[:2]),list(frames[-2:]))
         for col,j in enumerate(indexes):
             cell(frames[j],col,y);draw.text((6+col*(W+6),y+H+26),f'{j/FPS:.3f}s',fill=(175,193,180),font=font)
         results.append({'id':t['id'],'quality':q,'selected':shot['selected']==t['id'],**report,'boundary_continuity':continuity.boundary_metrics(frames,neighbors)})
-    appearance=appearance_review(reference_frames,take_frames,cancel=cancel)
+    appearance=appearance_review(reference_frames,take_frames,cancel=cancel,neighbors=neural_neighbors,edges=neural_edges)
     for row,before in checked:
         if stamp(assets[row['asset']]['path'])!=before or version(assets,row['asset'],row['offset'],row['length'])!=row['version']:raise ValueError('Comparison source changed')
     cancel();buffer=io.BytesIO();sheet.save(buffer,format='JPEG',quality=88,optimize=True)

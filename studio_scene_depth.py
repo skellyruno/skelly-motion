@@ -110,10 +110,10 @@ class TemporalDepth:
     def __init__(self,model,max_side=320,*,lock_scale=False,refine_edges=False):
         if type(lock_scale) is not bool or type(refine_edges) is not bool:raise ValueError('Invalid depth refinement setting')
         self.model=model;self.max_side=max(64,min(518,int(max_side)));self.lock_scale=lock_scale;self.refine_edges=refine_edges
-        self.gray=None;self.previous=None
+        self.gray=None;self.previous=None;self.color=None;self.cut_color=None
 
     def reset(self):
-        self.gray=None;self.previous=None
+        self.gray=None;self.previous=None;self.color=None;self.cut_color=None
 
     def update(self,frame):
         import cv2 as cv
@@ -122,15 +122,17 @@ class TemporalDepth:
         size=(max(14,round(w*scale)),max(14,round(h*scale)))
         small=cv.resize(frame,size,interpolation=cv.INTER_AREA)
         gray=cv.cvtColor(small,cv.COLOR_BGR2GRAY)
+        from studio_adaptive_finish import cut_sample,color_cut,chroma_frame,chroma_agreement
+        color=chroma_frame(small);thumbnail=cut_sample(small)
         raw=self.model.infer(small)
         if raw.shape!=gray.shape or not np.isfinite(raw).all() or np.ptp(raw)<1e-6:
             self.reset();raise RuntimeError('Unusable relative depth frame')
         depth=normalize(raw)
-        info=dict(prior_used=False,consistent_fraction=0.,cut=False,alignment_error=None)
+        info=dict(prior_used=False,consistent_fraction=0.,cut=False,alignment_error=None,chroma_rejected_fraction=0.)
         if self.gray is not None and self.gray.shape==gray.shape:
             change=float(np.mean(np.abs(gray.astype(np.float32)-self.gray)))/255.
             # Large brightness/content change resets temporal history.
-            if change>.18:
+            if change>.18 or color_cut(self.cut_color,thumbnail):
                 info['cut']=True
             else:
                 flow=cv.calcOpticalFlowFarneback(gray,self.gray,None,.5,3,15,3,5,1.2,0)
@@ -141,6 +143,9 @@ class TemporalDepth:
                 rgb_old=cv.remap(self.gray,mx,my,cv.INTER_LINEAR,borderMode=cv.BORDER_CONSTANT)
                 back=cv.remap(reverse,mx,my,cv.INTER_LINEAR,borderMode=cv.BORDER_CONSTANT)
                 valid=(np.linalg.norm(flow+back,axis=2)<1.4)&(np.abs(gray.astype(np.float32)-rgb_old)<20)&(mx>=1)&(mx<gray.shape[1]-2)&(my>=1)&(my<gray.shape[0]-2)
+                chroma_ok=chroma_agreement(self.color,color,mx,my)
+                info['chroma_rejected_fraction']=float((valid&~chroma_ok).mean())
+                valid &= chroma_ok
                 # Don't borrow through ambiguous texture-free areas or across a
                 # depth edge; the current frame remains authoritative there.
                 texture=cv.Laplacian(gray,cv.CV_32F)
@@ -167,7 +172,7 @@ class TemporalDepth:
                                 weight=.28*np.clip(1-error/.12,0,1)*np.clip(1-edge/.55,0,1)*valid
                                 depth=(depth*(1-weight)+aligned*weight).astype(np.float32)
                                 info['prior_used']=bool(np.any(weight>0))
-        self.gray=gray.copy();self.previous=depth.copy()
+        self.gray=gray.copy();self.previous=depth.copy();self.color=color;self.cut_color=thumbnail
         if self.refine_edges:
             from studio_mv_depth_edges import upsample_depth
             result,metrics=upsample_depth(depth,frame,return_report=True);info['edge_refinement']=metrics

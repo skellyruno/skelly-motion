@@ -15,6 +15,9 @@ def focus_probability(model, frame, probability, support):
     if (r-l)*(b-t)>.65*w*h or min(r-l,b-t)<12:return probability,False
     H,W=frame.shape[:2];crop=frame[round(t*H/h):round(b*H/h),round(l*W/w):round(r*W/w)]
     scale=min(1.,320/max(crop.shape[:2]));crop=cv.resize(crop,(max(1,round(crop.shape[1]*scale)),max(1,round(crop.shape[0]*scale))),interpolation=cv.INTER_AREA)
+    if float(cv.cvtColor(crop,cv.COLOR_BGR2GRAY).mean())<65:
+        lut=np.rint(255*(np.arange(256)/255)**.60).astype(np.uint8)
+        crop=cv.LUT(cv.GaussianBlur(crop,(3,3),.6),lut)
     q=np.asarray(model.probability(crop),np.float32)
     if q.shape!=crop.shape[:2] or not np.isfinite(q).all() or q.min()<0 or q.max()>1.00001:return probability,False
     local=cv.resize(q,(r-l,b-t),interpolation=cv.INTER_LINEAR);base=probability[t:b,l:r];solid=core[t:b,l:r]

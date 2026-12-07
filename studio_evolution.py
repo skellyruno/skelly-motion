@@ -67,7 +67,7 @@ class Matte:
     def __init__(self,model,region,*,focused=False):
         self.model=model;self.region=region;self.gray=None;self.prev=None;self.misses=0;self.i=0
         self.fresh=0;self.warped=0;self.rejected=0;self.cuts=0;self.reused=0;self.last_area=None;self.discontinuities=0
-        self.focused=focused;self.focused_frames=0;self.recovered_fragments=0;self.cut_color=None
+        self.focused=focused;self.focused_frames=0;self.recovered_fragments=0;self.cut_color=None;self.motion_color=None;self.color_rejected_pixels=0
         self.lut=np.rint(255*(np.arange(256)/255)**.60).astype(np.uint8)
 
     def update(self,frame):
@@ -75,6 +75,7 @@ class Matte:
         lifted=cv.LUT(cv.GaussianBlur(small,(3,3),.6),self.lut) if cv.cvtColor(small,cv.COLOR_BGR2GRAY).mean()<65 else small
         gray=cv.cvtColor(lifted,cv.COLOR_BGR2GRAY);prior=None;cut=False
         color=adaptive.cut_sample(small) if self.focused else None
+        motion_color=adaptive.chroma_frame(small) if self.focused else None
         if self.gray is not None:
             cut=cv.absdiff(self.gray,gray).mean()>42 or (self.focused and adaptive.color_cut(self.cut_color,color))
             if cut:self.prev=None;self.misses=0;self.last_area=None;self.cuts+=1
@@ -85,6 +86,9 @@ class Matte:
                 reverse=cv.calcOpticalFlowFarneback(self.gray,gray,None,.5,3,17,3,5,1.15,0)
                 agreement=np.linalg.norm(flow+cv.remap(reverse,mx,my,cv.INTER_LINEAR,borderMode=cv.BORDER_CONSTANT),axis=2)<1.8
                 valid=agreement&(cv.absdiff(gray,old)<24)&(mx>=1)&(mx<sw-1)&(my>=1)&(my<sh-1)
+                if self.focused:
+                    chroma_ok=adaptive.chroma_agreement(self.motion_color,motion_color,mx,my)
+                    self.color_rejected_pixels+=int((valid&~chroma_ok).sum());valid &= chroma_ok
                 prior=cv.remap(self.prev,mx,my,cv.INTER_LINEAR,borderMode=cv.BORDER_CONSTANT)*valid
                 core=prior>.55
                 if core.sum()<12 or core.sum()<.55*(self.prev>.55).sum():prior=None
@@ -120,7 +124,7 @@ class Matte:
             else:p=np.zeros_like(gray,dtype=np.float32);self.misses+=1;self.rejected+=1
         else:p=prior;self.warped+=1
         p*=allowed
-        self.i+=1;self.gray=gray;self.cut_color=color;self.prev=p.astype(np.float32) if (p>.5).sum()>12 else None
+        self.i+=1;self.gray=gray;self.cut_color=color;self.motion_color=motion_color;self.prev=p.astype(np.float32) if (p>.5).sum()>12 else None
         q=np.clip((p-.25)/.50,0,1);q=q*q*(3-2*q);q=cv.GaussianBlur(q,(3,3),.55)
         return finish.refined_alpha(q,frame)
 
@@ -137,7 +141,7 @@ class Direction:
         self.cloud=cv.resize(noise,(max(16,w//4),max(16,h//4)),interpolation=cv.INTER_CUBIC);self.phase=float(rng.uniform(0,6.28))
         self.previous=None;self.mask_frames=0;self.last_luma=None;self.large_steps=0;self.detail=[]
         self.title_cache={}
-        self.peaks=tuple(peaks);self.audio_evidence=audio_evidence;self.emblem=emblem;self.opening_allowed=opening_allowed;self.emblem_side={};self.emblem_frames=0
+        self.peaks=tuple(peaks);self.audio_evidence=audio_evidence;self.emblem=emblem;self.opening_allowed=opening_allowed;self.emblem_side={};self.emblem_frames=0;self.behind_emblem_frames=0
         self.review=adaptive.ShotReview();self.depth_frames=0;self.depth_evidence='not requested';self.budget_sum=0.;self.edge_frames=0;self.codec_evidence=None;self.visibility_recovery=0.;self.detail_repairs=0;self.grade_repairs=0;self.grade_gain=0.;self.depth_key_frames=0;self.graphic_cache={};self.graphic_positions={};self.deferred_title=None
 
     def title(self,frame,heading,sub,t,light=False):
@@ -295,10 +299,14 @@ class Direction:
             else:
                 peak=next((p for p in self.peaks if abs(i-p)<12),None)
                 if peak is not None and good:
-                    if peak not in self.emblem_side:self.emblem_side[peak]=finish.emblem_side(out,a)
+                    if peak not in self.emblem_side:
+                        # At most one large depth-occluded accent per signature shot.
+                        behind=(mode=='skelly_signature' and self.cfg.get('adaptive_finish') and self.cfg.get('relative_depth') and self.peaks and peak==self.peaks[len(self.peaks)//2] and polish.behind_possible(a,depth))
+                        self.emblem_side[peak]='behind' if behind else finish.emblem_side(out,a)
                     pulse=finish.envelope(i,[peak]);side=self.emblem_side[peak]
                     out=polish.animated_emblem(out,self.emblem,palette,.65*pulse,side,pulse,a,depth) if self.cfg.get('adaptive_finish') else finish.place_emblem(out,self.emblem,palette,.65*pulse,side,a)
-                    self.emblem_frames+=1
+                    if side!='behind' or polish.behind_possible(a,depth):
+                        self.emblem_frames+=1;self.behind_emblem_frames+=int(side=='behind')
         if self.deferred_title is not None:
             heading,sub,opacity=self.deferred_title;key=(heading,sub)
             if key not in self.graphic_cache:self.graphic_cache[key]=polish.graphic_plate(w,h,heading,sub,palette)
@@ -318,7 +326,7 @@ class Direction:
         return result
 
     def report(self):
-        return dict(mode=self.cfg['mode'],frames=self.n,matte_frames=self.mask_frames,detail_score=round(float(np.mean(self.detail)),4) if self.detail else 0.,exposure_corrections=self.large_steps,music_evidence=self.audio_evidence,accent_frames=list(self.peaks),original_emblem_frames=self.emblem_frames,technical_review=self.review.report(),mean_effect_budget=round(self.budget_sum/max(1,self.review.frames),4),relative_depth_frames=self.depth_frames,relative_depth_evidence=self.depth_evidence,trimap_refined_frames=self.edge_frames,codec_review=self.codec_evidence,foreground_detail_repairs=self.detail_repairs,grade_repair_frames=self.grade_repairs,grade_loss_reduction=round(self.grade_gain,5),depth_key_frames=self.depth_key_frames,mean_visibility_recovery=round(self.visibility_recovery/max(1,self.n),4),scope='Local picture composite; lighting and haze are artistic 2D effects, not reconstructed scene radiometry')
+        return dict(mode=self.cfg['mode'],frames=self.n,matte_frames=self.mask_frames,detail_score=round(float(np.mean(self.detail)),4) if self.detail else 0.,exposure_corrections=self.large_steps,music_evidence=self.audio_evidence,accent_frames=list(self.peaks),original_emblem_frames=self.emblem_frames,behind_emblem_frames=self.behind_emblem_frames,technical_review=self.review.report(),mean_effect_budget=round(self.budget_sum/max(1,self.review.frames),4),relative_depth_frames=self.depth_frames,relative_depth_evidence=self.depth_evidence,trimap_refined_frames=self.edge_frames,codec_review=self.codec_evidence,foreground_detail_repairs=self.detail_repairs,grade_repair_frames=self.grade_repairs,grade_loss_reduction=round(self.grade_gain,5),depth_key_frames=self.depth_key_frames,mean_visibility_recovery=round(self.visibility_recovery/max(1,self.n),4),scope='Local picture composite; lighting and haze are artistic 2D effects, not reconstructed scene radiometry')
 
 
 def render_variants(base,at,n,outputs,w,h,*,cancel=lambda:None,model=None,depth_model=None,analysis_audio=None,phrase_boundaries=(),planned_accents=None):
@@ -403,7 +411,7 @@ def render_variants(base,at,n,outputs,w,h,*,cancel=lambda:None,model=None,depth_
             if p.poll() is None:p.kill();p.wait()
             if p.stdin and not p.stdin.closed:p.stdin.close()
         for log in logs:log.close()
-    evidence={'model':'verified person probability' if tracker else 'not configured; subject effects bypassed','fresh':tracker.fresh if tracker else 0,'warped':tracker.warped if tracker else 0,'rejected':tracker.rejected if tracker else 0,'short_recovery':tracker.reused if tracker else 0,'cuts':tracker.cuts if tracker else 0,'spatial_discontinuities':tracker.discontinuities if tracker else 0,'focused_refinements':tracker.focused_frames if tracker else 0,'recovered_fragments':tracker.recovered_fragments if tracker else 0}
+    evidence={'model':'verified person probability' if tracker else 'not configured; subject effects bypassed','fresh':tracker.fresh if tracker else 0,'warped':tracker.warped if tracker else 0,'rejected':tracker.rejected if tracker else 0,'short_recovery':tracker.reused if tracker else 0,'cuts':tracker.cuts if tracker else 0,'spatial_discontinuities':tracker.discontinuities if tracker else 0,'focused_refinements':tracker.focused_frames if tracker else 0,'recovered_fragments':tracker.recovered_fragments if tracker else 0,'chroma_rejected_pixels':tracker.color_rejected_pixels if tracker else 0}
     reports=[dict(e.report(),subject_evidence=evidence,phrase_boundary_count=len(local_boundaries) if c.get('music_sync') or c.get('original_emblem') else 0) for c,e in zip(configs,engines)]
     comparison=polish.compare_reports(reports)
     return [dict(r,variant_comparison=comparison) for r in reports]

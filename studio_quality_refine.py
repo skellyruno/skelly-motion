@@ -62,7 +62,7 @@ def linear_key(styled,key,strength):
     return styled*gain[...,None]
 
 
-def campaign_order(candidates,limit):
+def campaign_order(candidates,limit,*,budget=None,frame_budget=900):
     """Keep small campaigns stable; spread long campaigns and reuse prior renders."""
     if len(candidates)<=6:return candidates
     recovered=[x for x in candidates if x[0]['action']=='recover'];new=[x for x in candidates if x[0]['action']!='recover']
@@ -70,7 +70,36 @@ def campaign_order(candidates,limit):
     count=min(max(0,limit-len(recovered)),len(new));chosen=[];positions=[x[2] for x in new]
     for target in np.linspace(positions[0],positions[-1],count):
         chosen.append(min((i for i in range(len(new)) if i not in chosen),key=lambda i:(abs(positions[i]-target),i)))
-    return recovered+[new[i] for i in chosen]+[x for i,x in enumerate(new) if i not in chosen]
+    spread=recovered+[new[i] for i in chosen]+[x for i,x in enumerate(new) if i not in chosen]
+    if budget is None:return spread
+    # Only repair a budget-starved standard campaign. Preserve the normal spread
+    # and immutable provenance; authored profiles never call this allocator.
+    def greedy(rows):
+        selected=[];frames=cost=0
+        for task,cost_i,at in rows:
+            n=task['frames']
+            if len(selected)<limit and frames+n<=frame_budget and cost+cost_i<=budget:
+                selected.append((task,cost_i,at));frames+=n;cost+=cost_i
+        return selected,frames,cost
+    first,_,_=greedy(spread)
+    if len(first)==limit:return spread
+    keep,used,cost=greedy(recovered);left=limit-len(keep);remaining=frame_budget-used;money=budget-cost
+    if not left:return spread
+    # Exact bounded count/frame feasibility, minimum pixel cost per state.
+    # Only invoked when the usual timeline allocation cannot fill the job limit.
+    states={(0,0):(0,())}
+    for i,(task,c,_) in enumerate(new):
+        n=task['frames']
+        if c>money or n>remaining:continue
+        for (k,f),(spent,ids) in list(states.items()):
+            if k>=left or f+n>remaining or spent+c>money:continue
+            key=(k+1,f+n);candidate=(spent+c,ids+(i,))
+            if key not in states or candidate<states[key]:states[key]=candidate
+    k,f=max(states,key=lambda key:(key[0],key[1]))
+    if k+len(keep)<=len(first):return spread
+    preferred=keep+[new[i] for i in states[k,f][1]]
+    keys={x[0]['shot'] for x in preferred}
+    return preferred+[x for x in spread if x[0]['shot'] not in keys]
 
 
 def fragment_support(labels,ids,stats,prior):

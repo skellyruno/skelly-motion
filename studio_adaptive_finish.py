@@ -22,6 +22,16 @@ def color_cut(previous,current):
     return float(delta.mean())>.13 and float((delta>.10).mean())>.65
 
 
+def chroma_frame(frame):
+    return cv.cvtColor(frame,cv.COLOR_BGR2YCrCb)[:,:,1:].copy()
+
+
+def chroma_agreement(previous,current,mx,my):
+    if previous is None or previous.shape!=current.shape:return np.zeros(current.shape[:2],bool)
+    old=cv.remap(previous,mx,my,cv.INTER_LINEAR,borderMode=cv.BORDER_CONSTANT)
+    return np.max(cv.absdiff(old,current),axis=2)<24
+
+
 class ShotReview:
     def __init__(self):
         self.previous=None;self.previous_color=None;self.previous_mask=None;self.previous_output=None

@@ -78,13 +78,24 @@ def composite_plate(frame,plate,position,opacity):
     return frame
 
 
+def behind_possible(matte,depth):
+    """Require spatial foreground and background depth separation before a large mark."""
+    if matte is None or depth is None or matte.shape!=depth.shape or not np.isfinite(depth).all():return False
+    fg=matte>.8;bg=matte<.1
+    if not .04<=float(fg.mean())<=.42 or bg.mean()<.35:return False
+    return float(np.percentile(depth[fg],25)-np.percentile(depth[bg],75))>.10
+
+
 def animated_emblem(frame,alpha,color,opacity,position,phase,matte=None,depth=None):
     """Scale only the pinned artwork. Optional relative depth is an occlusion proxy."""
     h,w=frame.shape[:2];phase=float(np.clip(phase,0,1));scale=.30+.12*phase if position=='center' else .19+.10*phase
+    if position=='behind':
+        if not behind_possible(matte,depth):return frame
+        scale=.60+.18*phase
     edge=max(4,min(min(h,w),round(min(h,w)*scale)))
     mark=cv.resize(alpha,(edge,edge),interpolation=cv.INTER_AREA if edge<=alpha.shape[0] else cv.INTER_LINEAR)
-    x=(w-edge)//2 if position=='center' else (round(w*.055) if position=='left' else w-edge-round(w*.055))
-    y=(h-edge)//2 if position=='center' else round(h*.075)
+    x=(w-edge)//2 if position in ('center','behind') else (round(w*.055) if position=='left' else w-edge-round(w*.055))
+    y=(h-edge)//2 if position in ('center','behind') else round(h*.075)
     x=max(0,min(w-edge,x));y=max(0,min(h-edge,y));a=mark*float(np.clip(opacity,0,1))
     if matte is not None:
         m=matte[y:y+edge,x:x+edge];a*=1-np.clip(m,0,1)

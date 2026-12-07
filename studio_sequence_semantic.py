@@ -1,7 +1,7 @@
 """Optional, contrastive CLIP matching of actual shot windows to speech cues.
 No automatic download. Scores are relative evidence, not semantic certainty.
 """
-import math,os,subprocess,tempfile
+import math,os,re,subprocess,tempfile
 from pathlib import Path
 from studio_director_intelligence import ai_request
 import studio_performance as perf
@@ -15,7 +15,7 @@ from studio_narrative_finish import spread_phrases
 from studio_media_probe import stamp
 
 
-def cues(words):
+def cues(words,*,eligible=lambda start,end:True):
     out=[];group=[]
     for w in words:
         if group and (float(w['start'])-float(group[-1]['end'])>.55 or len(group)>=12 or float(w['end'])-float(group[0]['start'])>4.):
@@ -23,7 +23,7 @@ def cues(words):
         group.append(w)
         if str(w['text']).endswith(('.', '?','!')):out.append(group);group=[]
     if group:out.append(group)
-    return spread_phrases([(float(g[0]['start']),float(g[-1]['end']),' '.join(str(w['text']) for w in g)) for g in out if len(terms(' '.join(str(w['text']) for w in g)))>=2])
+    return spread_phrases([(float(g[0]['start']),float(g[-1]['end']),' '.join(str(w['text']) for w in g)) for g in out if len(terms(' '.join(str(w['text']) for w in g)))>=2 and eligible(float(g[0]['start']),float(g[-1]['end']))])
 
 
 def match(windows, phrases, model, request=None, *, samples=2):
@@ -64,7 +64,7 @@ def match(windows, phrases, model, request=None, *, samples=2):
             temporal_margin=min(row[samples*j+k]-max(row[samples*r+k] for r in rivals) for k in range(samples))
             if temporal_margin<.25:continue
         # Also reject if the same window scores better against a different cue.
-        same_text=lambda p:' '.join(p[2].casefold().split())
+        same_text=lambda p:' '.join(re.findall(r"[^\W_]+(?:['’][^\W_]+)*",p[2].casefold().replace('’',"'")))
         cue_margin=min(row[samples*j+k]-max((scores[h][samples*j+k] for h in range(len(phrases)) if h!=i and same_text(phrases[h])!=same_text(phrases[i])),default=row[samples*j+k]-1.) for k in range(samples))
         if cue_margin<.25:continue
         key,off,n=valid[j];result.append({'asset':key,'offset':off,'length':n,'start':start,'end':end,'cue':text,'competitor_margin':round(margin,3),'negative_margin':round(negative,3),'cue_margin':round(cue_margin,3),**({'temporal_margin':round(temporal_margin,3)} if samples==3 else {})})
@@ -76,8 +76,15 @@ def propose(state,assets,words,instruction,*,model=None,request=None):
     model=model or os.getenv('SKELLYMOTION_VISION_MODEL','')
     def empty(reason):return {'suggestions':[],'warning':reason}
     if not model or not (Path(model)/'config.json').is_file():return empty('Install and configure the optional local vision model first. No tag-based fallback in semantic mode.')
-    phrases=cues(spoken)
-    if not phrases:return empty('Semantic montage needs a usable timed transcript.')
+    occupied=protected_intervals(state,spoken)
+    def eligible(start,end):
+        cue=round(start*30)
+        # Minimum usable cutaway is 30 frames; reject only when none of the
+        # scheduler's allowed starts can contain this cue outside protection.
+        return any(at<=cue<at+30 and at+30<=total-15 and not any(at<hi+6 and at+36>lo for lo,hi in occupied)
+                   for at in {max(15,min(total-45,cue-lead)) for lead in (0,6,12,18)})
+    phrases=cues(spoken,eligible=eligible)
+    if not phrases:return empty('No usable timed phrase outside protected picture regions.')
     groups=[];scanned=0
     for key,a in sorted(assets.items()):
         if scanned>=6:break

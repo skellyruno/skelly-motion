@@ -5,6 +5,12 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 
+def burn_field(x,y,t,side):
+    """Normalized inherited optical burn shape for live compositing."""
+    pulse=math.sin(math.pi*t);cx=.06+.52*t if side==1 else .94-.52*t
+    return np.exp(-((x-cx)/(.19+.23*pulse))**2-((y-(.4+.12*t))/.72)**2)
+
+
 def animate(kind, seed, frames, folder):
     if kind not in ('burn','leader') or type(frames) is not int or not 12<=frames<=24:
         raise ValueError('Invalid optical animation')

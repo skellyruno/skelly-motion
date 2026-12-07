@@ -43,7 +43,7 @@ class Request(BaseModel):
     mode:str=Field(default='direct',pattern=r'^(direct|film|semantic|documentary)$')
     review_picture:bool=False
     deep_review:bool=False
-    caption_style:str=Field(default='off',pattern=r'^(off|subtitles|word-highlight)$')
+    caption_style:str=Field(default='off',pattern=r'^(off|subtitles|word-highlight|impact-words)$')
     caption_words:list[dict]=Field(default_factory=list,max_length=10000)
     encoder:str=Field(default='auto',pattern=r'^(auto|cpu|gpu)$')
     format:str=Field(default='720p',pattern=r'^(720p|1080p|2160p|portrait|square)$')
@@ -944,7 +944,7 @@ def build_router(*,project_dir,read_project,broll_library,brand_asset,probe_medi
             if body.caption_style!='off':
                 from studio_cinematic_captions import build,build_vtt
                 if body.caption_words:words=body.caption_words
-                caption_ass=build(words,s['base']['frames'],w,h,body.caption_style)
+                caption_ass=build(words,s['base']['frames'],w,h,body.caption_style,**({'directions':s['layers']} if body.caption_style=='impact-words' else {}))
                 caption_vtt=build_vtt(words,s['base']['frames'])
             settings=sanitize_settings(data.get('settings') or {});job=register_job(pid,'sequence',settings);destination=root/f'sequence-{job}.mp4'
             def worker():

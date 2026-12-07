@@ -3,7 +3,7 @@ No transcription or forced alignment is performed here. No raw ASS from users.
 """
 import math
 
-STYLES=('subtitles','word-highlight')
+STYLES=('subtitles','word-highlight','impact-words')
 
 
 def words_on_clock(words,frames):
@@ -24,7 +24,7 @@ def words_on_clock(words,frames):
         if rows and rows[-1]['end']>lo:
             rows[-1]['end']=lo
             if rows[-1]['start']>=lo:rows.pop()
-        rows.append({'start':lo,'end':hi,'text':safe})
+        rows.append({'start':lo,'end':hi,'text':safe,**({'emphasis':True} if w.get('emphasis') is True else {})})
     if not rows:raise ValueError('No timed words visible on the sequence clock')
     return rows
 
@@ -45,7 +45,7 @@ def groups(rows):
     return result
 
 
-def build(words,frames,width,height,style):
+def build(words,frames,width,height,style,*,directions=()):
     if style not in STYLES:raise ValueError('Unknown caption style')
     if type(width) is not int or type(height) is not int or not 16<=width<=3840 or not 16<=height<=3840:raise ValueError('Invalid caption dimensions')
     rows=words_on_clock(words,frames);size=max(12,round(min(height*.056,width*.041)));margin=round(height*.09)
@@ -63,6 +63,9 @@ Style: Default,DejaVu Sans,{size},&H00FFFFFF,&H00FFFFFF,&H00101010,&H70000000,-1
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 '''
+    if style=='impact-words':
+        from studio_impact_words import events
+        return head+'\n'.join(events(rows,frames,width,height,directions))+'\n'
     events=[]
     def event(a,b,txt):
         if b>a:events.append(f'Dialogue: 0,{timestamp(a)},{timestamp(b)},Default,,0,0,0,,{txt}')

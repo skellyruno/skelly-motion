@@ -126,6 +126,9 @@ def render(state,assets,target,*,width=1280,height=720,cancel=lambda:None,progre
             from studio_editorial_clock import mix_pcm,phrase_points,plan_accents
             mix_tail=filters[mix_start:]
             mixed=mix_pcm(audio_args,audio_only+mix_tail,tmp/'editorial-mix.wav',total,run,quality.probe,cancel)
+            if any(x.get('shared_sync') for _,x,_ in pending):
+                from studio_stem_controls import build as stem_controls
+                editorial_models.music.stems,editorial_models.music.stem_evidence=stem_controls(state,assets,cancel)
             boundaries=phrase_points(timed_words,total)
             plans=plan_accents(mixed,[x for _,x,_ in pending],boundaries,cancel)
             # Reuse the exact mix, rather than remixing after picture analysis.

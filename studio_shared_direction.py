@@ -88,7 +88,7 @@ def decode(path,at,n,cancel):
 
 class MusicClock:
     """Export-local full soundtrack cache, falling back to bounded shot analysis."""
-    def __init__(self):self.key=None;self.controls=None;self.evidence=None
+    def __init__(self):self.key=None;self.controls=None;self.evidence=None;self.stems=[];self.stem_evidence={'status':'mixed audio only','roles':[]}
     def shot(self,path,at,n,boundaries,cancel):
         from studio_media_probe import stamp
         from studio_sequence_quality import probe
@@ -106,6 +106,8 @@ class MusicClock:
         for f in boundaries:
             if 0<=f<n:
                 k=min(12,n-f);result[f:f+k,6]=np.maximum(result[f:f+k,6],np.exp(-np.arange(k)/4))
+        from studio_stem_controls import overlay
+        result=overlay(result,at,self.stems);evidence['stems']=self.stem_evidence
         cancel()
         if stamp(path)!=key[1]:raise ValueError('Music clock source changed')
         return result,evidence
@@ -123,6 +125,8 @@ class SharedEffects:
         self.rng=np.random.default_rng(seed);self.fusion_mix=self.profile.copy();self.fusion_leaders={k:0 for k in PROFILES if k!='all_fusion'}
         self.xx,self.yy=np.meshgrid(np.arange(w,dtype=np.float32),np.arange(h,dtype=np.float32))
         self.x=self.xx/w;self.y=self.yy/h
+        from studio_choreography import Choreography
+        self.choreography=Choreography(mode,w,h)
     def apply(self,out,a,depth,controls,i,strength,budget,palette,*,cut=False):
         if cut:self.history.clear()
         w,h=self.w,self.h;beat,bass,mid,high,energy,change,phrase=map(float,controls)
@@ -178,4 +182,4 @@ class SharedEffects:
                 # Inherited dark editorial canvas/optical frame, never white paper.
                 edge=max(1,round(h*.055*layout));out[:edge]*=1-.72*layout;out[-edge:]*=1-.72*layout
                 self.counts['editorial']+=1
-        return out,a,depth
+        return self.choreography.apply(out,a,depth,controls,i,strength,budget,palette,cut)

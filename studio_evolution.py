@@ -14,11 +14,12 @@ import studio_finish_edges as edges
 import studio_scene_polish as polish
 import studio_narrative_finish as narrative_finish
 import studio_quality_refine as quality_refine
+import studio_shared_direction as shared
 
-ACTIVE_MODES={'nocturnal_ritual','liquid_chrome','liminal_echo','skelly_signature'}
+ACTIVE_MODES=set(shared.PROFILES)
 MODES=ACTIVE_MODES|{'violet_editorial'}
 PALETTES={'green':(.10,.86,.27),'violet':(.72,.20,.56),'white':(.82,.87,.86),'amber':(.16,.44,.79),'red':(.13,.20,.82)}
-LABELS={'violet_editorial':'VIOLET EDITORIAL','nocturnal_ritual':'NOCTURNAL RITUAL','liquid_chrome':'LIQUID CHROME','liminal_echo':'LIMINAL HORROR','skelly_signature':'SKELLY SIGNATURE'}
+LABELS={'violet_editorial':'VIOLET EDITORIAL','nocturnal_ritual':'NOCTURNAL RITUAL','liquid_chrome':'LIQUID CHROME','liminal_echo':'LIMINAL HORROR','skelly_signature':'SKELLY SIGNATURE','kinetic_underground':'KINETIC UNDERGROUND','cinematic_surrealism':'CINEMATIC SURREALISM','all_fusion':'ALL FUSION'}
 MAX_FRAMES=900
 
 def config(layer):
@@ -34,10 +35,12 @@ def config(layer):
     if min(x,y)<0 or min(w,h)<.1 or x+w>1.000001 or y+h>1.000001:raise ValueError('Invalid subject region')
     result=dict(mode=mode,delay_frames=8,strength=float(strength),seed=seed,heading=title,subject=subject,region=list(region))
     if 'palette' in layer or mode=='skelly_signature':result['palette']=palette
-    for key in ('music_sync','original_emblem','restore_detail','adaptive_finish','relative_depth'):
+    for key in ('music_sync','original_emblem','restore_detail','adaptive_finish','relative_depth','shared_sync'):
         if key in layer:
             if type(layer[key]) is not bool:raise ValueError('Invalid direction finishing switch')
             result[key]=layer[key]
+    if mode in shared.NEW_MODES:
+        for key in ('music_sync','shared_sync','adaptive_finish','original_emblem','restore_detail'):result.setdefault(key,True)
     return result
 
 
@@ -62,7 +65,7 @@ def detail_score(frame, alpha=None):
 class RenderModels:
     """Lazy, export-local model sessions. Trackers still reset at every shot."""
     def __init__(self):
-        self.person=None;self.depth=None
+        self.person=None;self.depth=None;self.music=shared.MusicClock()
 
     def performer(self):
         if self.person is None and os.environ.get('SKELLYMOTION_PERFORMER_MODELS'):
@@ -155,7 +158,7 @@ def _mix(a,b,t):return a*(1-t)+b*t
 
 
 class Direction:
-    def __init__(self,cfg,w,h,n,*,peaks=(),audio_evidence='not requested',emblem=None,opening_allowed=True):
+    def __init__(self,cfg,w,h,n,*,peaks=(),audio_evidence='not requested',emblem=None,opening_allowed=True,shared_controls=None,shared_evidence=None):
         self.cfg=config(cfg);self.w=w;self.h=h;self.n=n;self.center=np.array([.5,.5],np.float32);self.history=deque(maxlen=13)
         self.xx,self.yy=np.meshgrid(np.arange(w,dtype=np.float32),np.arange(h,dtype=np.float32));self.x=self.xx/w;self.y=self.yy/h
         self.sx=cv.resize(self.x,(max(16,w//4),max(16,h//4)));self.sy=cv.resize(self.y,(max(16,w//4),max(16,h//4)))
@@ -163,6 +166,8 @@ class Direction:
         self.cloud=cv.resize(noise,(max(16,w//4),max(16,h//4)),interpolation=cv.INTER_CUBIC);self.phase=float(rng.uniform(0,6.28))
         self.previous=None;self.mask_frames=0;self.last_luma=None;self.large_steps=0;self.detail=[]
         self.title_cache={}
+        self.shared_effects=shared.SharedEffects(self.cfg['mode'],w,h,self.cfg['seed']) if self.cfg.get('shared_sync') and self.cfg['mode'] in ACTIVE_MODES else None
+        self.shared_controls=shared_controls;self.shared_evidence=shared_evidence or {'status':'not requested'}
         self.peaks=tuple(peaks);self.audio_evidence=audio_evidence;self.emblem=emblem;self.opening_allowed=opening_allowed;self.emblem_side={};self.emblem_frames=0;self.behind_emblem_frames=0
         self.review=adaptive.ShotReview();self.depth_frames=0;self.depth_evidence='not requested';self.budget_sum=0.;self.edge_frames=0;self.codec_evidence=None;self.visibility_recovery=0.;self.detail_repairs=0;self.grade_repairs=0;self.grade_gain=0.;self.depth_key_frames=0;self.graphic_cache={};self.graphic_positions={};self.graphic_visibility={};self.graphic_protected_frames=0;self.deferred_title=None
 
@@ -210,6 +215,10 @@ class Direction:
         if self.cfg.get('music_sync') and self.peaks:
             accent=finish.envelope(i,self.peaks,18)
             metal_accent=finish.envelope(i,self.peaks[1::2][:2],8)
+        if self.shared_effects is not None and self.cfg.get('music_sync'):
+            bands=self.shared_controls[i] if self.shared_controls is not None else np.zeros(len(shared.CHANNELS),np.float32)
+            accent=max(float(bands[2]),float(bands[6]),accent if self.peaks else 0.)
+            metal_accent=max(float(bands[1]),float(bands[3]))
         accent*=budget;metal_accent*=budget
         # A shared effect budget prevents simultaneous strong echo and metal accents.
         if self.cfg.get('adaptive_finish') and mode=='skelly_signature':metal_accent*=1-.70*accent
@@ -229,7 +238,7 @@ class Direction:
                 bar=max(2,round(w*.004));paper[y:y+ch,max(0,x-bar-5):max(0,x-5)]=[.48,.25,.55]
                 out=_mix(out,paper,ease(canvas*1.5))
             out=self.title(out,self.cfg['heading'],'01 / CHROMATIC STUDY',max(opening*.85,closing*.9)*(1-.55*canvas),False)
-        elif mode in ('nocturnal_ritual','skelly_signature'):
+        elif mode in ('nocturnal_ritual','skelly_signature','all_fusion'):
             cx,cy=self.center;distance=((self.x-cx)/.31)**2+((self.y-(cy+.05))/.49)**2
             spot=np.exp(-distance);rim=np.clip(cv.dilate(a,np.ones((7,7),np.uint8))-a,0,1)
             # Preserve low-light headroom, lift localized areas rather than crushing
@@ -277,6 +286,11 @@ class Direction:
                 out+=palette*(1-alpha)*accent*.035
             if self.cfg.get('adaptive_finish'):out=_mix(out,f,alpha*.48*s)
             out=self.title(out,self.cfg['heading'],'03 / REFRACTED SIGNAL',max(opening,closing),False)
+        elif mode in ('kinetic_underground','cinematic_surrealism'):
+            lift=np.power(f,.65 if mode=='kinetic_underground' else .72)
+            tint=np.array([.94,1.08,1.06] if mode=='kinetic_underground' else [1.12,.90,1.03],np.float32)
+            out=_mix(lift,lift*tint,.75*s)
+            out=self.title(out,self.cfg['heading'],LABELS[mode],max(opening,closing),False)
         if mode in ('liminal_echo','skelly_signature'):
             if mode=='liminal_echo':
                 lift=np.power(f,.67);out=lift*np.array([1.05,1.05,.85],np.float32)*(.85+.15*(1-alpha))
@@ -295,6 +309,7 @@ class Direction:
                 highlight=np.clip((lum-.35)*2,0,1)[...,None]*alpha
                 out=_mix(out,np.power(lum,.75)[...,None]*np.array([1.12,1.0,.94],np.float32),highlight*metal_accent*.24*s)
             out=self.title(out,self.cfg['heading'],'SKELLY / AFTER DARK' if mode=='skelly_signature' else '04 / LIMINAL HORROR',max(opening,closing),False)
+        if mode=='all_fusion':out=self.title(out,self.cfg['heading'],LABELS[mode],max(opening,closing),False)
         if self.cfg.get('adaptive_finish') and mode!='violet_editorial':
             # Strength governs the whole artistic grade, not just overlays.
             out=_mix(f,out,s)
@@ -313,11 +328,15 @@ class Direction:
             out=cv.warpAffine(out,m,(w,h),flags=cv.INTER_LINEAR,borderMode=cv.BORDER_REFLECT_101)
             a=cv.warpAffine(a,m,(w,h),flags=cv.INTER_LINEAR,borderMode=cv.BORDER_CONSTANT)
             if depth is not None:depth=cv.warpAffine(depth,m,(w,h),flags=cv.INTER_LINEAR,borderMode=cv.BORDER_REFLECT_101)
+        if self.shared_effects is not None:
+            controls=self.shared_controls[i] if self.shared_controls is not None and self.cfg.get('music_sync') else np.zeros(len(shared.CHANNELS),np.float32)
+            out,a,depth=self.shared_effects.apply(out,a,depth,controls,i,s,budget,palette,cut=decision['cut'] or decision['uncertain'])
         out*=1-.45*closing*(s if self.cfg.get('adaptive_finish') else 1.)
         if self.emblem is not None:
+            ink=shared.emblem_ink(self.cfg.get('palette','green'))
             if self.opening_allowed and i<min(36,self.n):
                 opacity=ease(i/4)*ease((min(36,self.n)-i)/10)
-                color=_mix(np.ones(3,np.float32)*.94,palette,ease((i-8)/18))
+                color=_mix(np.ones(3,np.float32)*.94,ink,ease((i-8)/18))
                 out=polish.animated_emblem(out,self.emblem,color,opacity,'center',ease(i/25)) if self.cfg.get('adaptive_finish') else finish.place_emblem(out,self.emblem,color,opacity,'center')
                 if opacity>0:self.emblem_frames+=1
             else:
@@ -325,10 +344,10 @@ class Direction:
                 if peak is not None and good:
                     if peak not in self.emblem_side:
                         # At most one large depth-occluded accent per signature shot.
-                        behind=(mode=='skelly_signature' and self.cfg.get('adaptive_finish') and self.cfg.get('relative_depth') and self.peaks and peak==self.peaks[len(self.peaks)//2] and polish.behind_possible(a,depth))
+                        behind=((mode=='skelly_signature' or self.shared_effects is not None) and self.cfg.get('adaptive_finish') and self.cfg.get('relative_depth') and self.peaks and peak==self.peaks[len(self.peaks)//2] and polish.behind_possible(a,depth))
                         self.emblem_side[peak]='behind' if behind else finish.emblem_side(out,a)
                     pulse=finish.envelope(i,[peak]);side=self.emblem_side[peak]
-                    out=polish.animated_emblem(out,self.emblem,palette,.65*pulse,side,pulse,a,depth) if self.cfg.get('adaptive_finish') else finish.place_emblem(out,self.emblem,palette,.65*pulse,side,a)
+                    out=polish.animated_emblem(out,self.emblem,ink,.65*pulse,side,pulse,a,depth) if self.cfg.get('adaptive_finish') else finish.place_emblem(out,self.emblem,ink,.65*pulse,side,a)
                     if side!='behind' or polish.behind_possible(a,depth):
                         self.emblem_frames+=1;self.behind_emblem_frames+=int(side=='behind')
         if self.deferred_title is not None:
@@ -355,7 +374,7 @@ class Direction:
         return result
 
     def report(self):
-        return dict(mode=self.cfg['mode'],frames=self.n,matte_frames=self.mask_frames,detail_score=round(float(np.mean(self.detail)),4) if self.detail else 0.,exposure_corrections=self.large_steps,music_evidence=self.audio_evidence,accent_frames=list(self.peaks),original_emblem_frames=self.emblem_frames,behind_emblem_frames=self.behind_emblem_frames,graphic_protected_frames=self.graphic_protected_frames,technical_review=self.review.report(),mean_effect_budget=round(self.budget_sum/max(1,self.review.frames),4),relative_depth_frames=self.depth_frames,relative_depth_evidence=self.depth_evidence,trimap_refined_frames=self.edge_frames,codec_review=self.codec_evidence,foreground_detail_repairs=self.detail_repairs,grade_repair_frames=self.grade_repairs,grade_loss_reduction=round(self.grade_gain,5),depth_key_frames=self.depth_key_frames,mean_visibility_recovery=round(self.visibility_recovery/max(1,self.n),4),scope='Local picture composite; lighting and haze are artistic 2D effects, not reconstructed scene radiometry')
+        return dict(mode=self.cfg['mode'],shared_music=self.shared_evidence,shared_effect_frames=dict(self.shared_effects.counts) if self.shared_effects is not None else {},fusion_emphasis=dict(self.shared_effects.fusion_leaders) if self.cfg['mode']=='all_fusion' and self.shared_effects is not None else {},frames=self.n,matte_frames=self.mask_frames,detail_score=round(float(np.mean(self.detail)),4) if self.detail else 0.,exposure_corrections=self.large_steps,music_evidence=self.audio_evidence,accent_frames=list(self.peaks),original_emblem_frames=self.emblem_frames,behind_emblem_frames=self.behind_emblem_frames,graphic_protected_frames=self.graphic_protected_frames,technical_review=self.review.report(),mean_effect_budget=round(self.budget_sum/max(1,self.review.frames),4),relative_depth_frames=self.depth_frames,relative_depth_evidence=self.depth_evidence,trimap_refined_frames=self.edge_frames,codec_review=self.codec_evidence,foreground_detail_repairs=self.detail_repairs,grade_repair_frames=self.grade_repairs,grade_loss_reduction=round(self.grade_gain,5),depth_key_frames=self.depth_key_frames,mean_visibility_recovery=round(self.visibility_recovery/max(1,self.n),4),scope='Local picture composite; lighting and haze are artistic 2D effects, not reconstructed scene radiometry')
 
 
 def render_variants(base,at,n,outputs,w,h,*,cancel=lambda:None,model=None,depth_model=None,analysis_audio=None,phrase_boundaries=(),planned_accents=None,models=None):
@@ -377,8 +396,9 @@ def render_variants(base,at,n,outputs,w,h,*,cancel=lambda:None,model=None,depth_
         if len(peaks)>5 or any(type(k) is not int or not 36<=k<n-24 for k in peaks) or any(b-a<72 for a,b in zip(peaks,peaks[1:])):raise ValueError('Invalid planned accents')
     else:peaks,evidence=finish.analyze(audio_path,at,n,cancel,boundaries=local_boundaries) if needs_music else ([], 'not requested')
     if needs_music and analysis_audio is not None:evidence='mixed timeline PCM: '+evidence
+    shared_controls,shared_evidence=(models.music.shot(audio_path,at,n,local_boundaries,cancel) if any(c.get('shared_sync') and c.get('music_sync') for c in configs) else (None,None))
     art=finish.load_original() if any(c.get('original_emblem') for c in configs) else None
-    want_depth=any(c.get('relative_depth') and c['mode'] in ('nocturnal_ritual','skelly_signature') for c in configs)
+    want_depth=any(c.get('relative_depth') and (c['mode'] in ('nocturnal_ritual','skelly_signature') or c.get('shared_sync')) for c in configs)
     depth_tracker=None;depth_evidence='not requested'
     if want_depth:
         depth_evidence='optional model unavailable; 2D atmosphere fallback'
@@ -389,9 +409,9 @@ def render_variants(base,at,n,outputs,w,h,*,cancel=lambda:None,model=None,depth_
                 from studio_scene_depth import TemporalDepth
                 depth_tracker=TemporalDepth(selected_depth,max_side=320,refine_edges=True)
                 depth_evidence='relative inverse depth, not metric geometry'
-    engines=[Direction(c,w,h,n,peaks=peaks if c.get('music_sync') or c.get('original_emblem') else (),audio_evidence=evidence if c.get('music_sync') or c.get('original_emblem') else 'not requested',emblem=art if c.get('original_emblem') else None,opening_allowed=at==0) for c in configs];procs=[];paths=[];logs=[];cap=cv.VideoCapture(str(base))
+    engines=[Direction(c,w,h,n,peaks=peaks if c.get('music_sync') or c.get('original_emblem') else (),audio_evidence=evidence if c.get('music_sync') or c.get('original_emblem') else 'not requested',emblem=art if c.get('original_emblem') else None,opening_allowed=at==0,shared_controls=shared_controls if c.get('shared_sync') else None,shared_evidence=shared_evidence if c.get('shared_sync') else None) for c in configs];procs=[];paths=[];logs=[];cap=cv.VideoCapture(str(base))
     for c,e in zip(configs,engines):
-        if c.get('relative_depth') and c['mode'] in ('nocturnal_ritual','skelly_signature'):e.depth_evidence=depth_evidence
+        if c.get('relative_depth') and (c['mode'] in ('nocturnal_ritual','skelly_signature') or c.get('shared_sync')):e.depth_evidence=depth_evidence
     expected=[{} for _ in engines];sample_ticks=set(edges.review_points(n))
     try:
         if not cap.isOpened() or abs(cap.get(cv.CAP_PROP_FPS)-30)>.001 or not cap.set(cv.CAP_PROP_POS_FRAMES,at) or round(cap.get(cv.CAP_PROP_POS_FRAMES))!=at:raise ValueError('Evolution needs normalized 30fps footage')

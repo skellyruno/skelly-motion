@@ -36,10 +36,11 @@ def test_matte_rejects_competing_components_and_resets():
 def test_shared_render_actual_canonical_source(tmp_path,monkeypatch):
     monkeypatch.delenv('SKELLYMOTION_PERFORMER_MODELS',raising=False)
     a=fixture(tmp_path);out=[({'mode':m,'subject':False},tmp_path/(m+'.mp4')) for m in sorted(ACTIVE_MODES)]
-    rows=render_variants(a['source']['path'],15,48,out,160,90)
-    assert len(rows)==4 and all(r['frames']==48 and r['matte_frames']==0 for r in rows)
+    rows=[]
+    for i in range(0,len(out),4):rows.extend(render_variants(a['source']['path'],15,48,out[i:i+4],160,90))
+    assert len(rows)==7 and all(r['frames']==48 and r['matte_frames']==0 for r in rows)
     assert all(p.stat().st_size>1000 for _,p in out)
-    assert len({p.read_bytes() for _,p in out})==4
+    assert len({p.read_bytes() for _,p in out})==7
 
 
 def test_actual_sequence_editorial_save_and_render(tmp_path,monkeypatch):
@@ -53,7 +54,7 @@ def test_actual_sequence_editorial_save_and_render(tmp_path,monkeypatch):
 
 
 def test_shared_palette_and_legacy_compatibility():
-    assert len(ACTIVE_MODES)==4 and 'violet_editorial' not in ACTIVE_MODES
+    assert len(ACTIVE_MODES)==7 and 'violet_editorial' not in ACTIVE_MODES
     assert config({'mode':'violet_editorial'})['mode']=='violet_editorial'
     assert config({'mode':'skelly_signature'})['palette']=='green'
     with pytest.raises(ValueError):config({'mode':'skelly_signature','palette':'invalid'})

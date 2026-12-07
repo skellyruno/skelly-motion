@@ -108,6 +108,10 @@ class MusicClock:
                 k=min(12,n-f);result[f:f+k,6]=np.maximum(result[f:f+k,6],np.exp(-np.arange(k)/4))
         from studio_stem_controls import overlay
         result=overlay(result,at,self.stems);evidence['stems']=self.stem_evidence
+        if evidence['scope']=='full soundtrack':
+            from studio_choreography import cue_events
+            cues=cue_events(overlay(self.controls,0,self.stems))
+            evidence['choreography_cues']=[[tick-at,j] for j,tick in enumerate(cues) if at<=tick<at+n]
         cancel()
         if stamp(path)!=key[1]:raise ValueError('Music clock source changed')
         return result,evidence

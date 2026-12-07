@@ -6,7 +6,7 @@ PRIORITY={'skelly','mask','skeleton','skull','ghost','nightmare','dark','death',
 STOP=set('about after again always because before being could every gonna gotta just like maybe never people really something sometimes still their them there these thing things those through wanna were what when where which while would your yours yeah know right think gonna getting going'.split())
 
 
-def choose(rows,frames):
+def choose(rows,frames,*,eligible=lambda event:True,salience=lambda event:0.):
     """Keep explicit motifs and rare substantial words; no generic karaoke stream."""
     parsed=[(r,re.sub(r'[^\w]', '',r['text'].casefold())) for r in rows]
     freq=Counter(t for _,t in parsed)
@@ -17,9 +17,10 @@ def choose(rows,frames):
         if t in STOP and not explicit:continue
         if not explicit and (len(t)<6 or freq[t]>1):continue
         if r['start']>=frames-3:continue
-        candidates.append((0 if explicit else 1,-len(t),r['start'],r,t))
+        event=dict(start=r['start'],end=min(frames,max(r['end'],r['start']+18),r['start']+30),text=t.upper(),priority=explicit)
+        if eligible(event):candidates.append((0 if explicit else 1,-float(salience(event)), -len(t),r['start'],r,t))
     selected=[];cap=min(30,max(1,(frames+89)//90))
-    for _,_,at,r,t in sorted(candidates,key=lambda x:x[:3]):
+    for _,_,_,at,r,t in sorted(candidates,key=lambda x:x[:4]):
         if len(selected)>=cap:break
         if any(abs(at-x['start'])<45 for x in selected):continue
         selected.append(dict(start=at,end=min(frames,max(r['end'],at+18),at+30),text=t.upper(),priority=(t in PRIORITY or r.get('emphasis') is True)))

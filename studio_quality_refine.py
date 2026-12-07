@@ -134,6 +134,9 @@ def prefer_retry(original,candidate):
             and candidate.get('behind_emblem_frames',0)>=original.get('behind_emblem_frames',0)
             and candidate.get('relative_depth_frames',0)>=original.get('relative_depth_frames',0)
             and candidate.get('depth_key_frames',0)>=original.get('depth_key_frames',0)
+            and candidate.get('scene_words',{}).get('visible_events',0)>=original.get('scene_words',{}).get('visible_events',0)
+            and candidate.get('scene_words',{}).get('visible_frames',0)>=original.get('scene_words',{}).get('visible_frames',0)
+            and candidate.get('scene_words',{}).get('depth_qualified_frames',0)>=original.get('scene_words',{}).get('depth_qualified_frames',0)
             and candidate['accent_frames']==original['accent_frames']
             and all(b.get(k,0)<=a.get(k,0) for k in DEFECTS)
             and sum(a.get(k,0)-b.get(k,0) for k in DEFECTS)>=2)

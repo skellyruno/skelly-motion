@@ -7,9 +7,21 @@ MODES=('liminal_echo','nocturnal_ritual','liquid_chrome','kinetic_underground','
 # Each profile can call every technique. Primary/secondary priorities are distinct.
 ORDERS={m:tuple((i+j)%6 for j in (0,2,4,1,3,5)) for i,m in enumerate(MODES[:6])}
 
+def cue_events(controls):
+    """One soundtrack-wide sparse cue clock; new shots do not reset the style order."""
+    c=np.asarray(controls,np.float32)
+    hit=np.maximum.reduce([c[:,0]*.75,c[:,1],c[:,2]*.90,c[:,3]*.60,c[:,5],c[:,6]])
+    events=[];last=-1000;previous=0.
+    for i,value in enumerate(hit):
+        if value>.42 and (previous<=.42 or value-previous>.18) and i-last>=42:
+            events.append(i);last=i
+        previous=value
+    return events
+
+
 class Choreography:
     def __init__(self,mode,w,h):
-        self.mode=mode;self.w=w;self.h=h;self.start=-1000;self.effect=0;self.events=0;self.previous=0.;self.history=deque(maxlen=13);self.counts={k:0 for k in ('echo','burn','refraction','impact','mirror','framing')}
+        self.mode=mode;self.w=w;self.h=h;self.cues=None;self.start=-1000;self.effect=0;self.events=0;self.previous=0.;self.history=deque(maxlen=13);self.counts={k:0 for k in ('echo','burn','refraction','impact','mirror','framing')}
         self.x,self.y=np.meshgrid(np.linspace(0,1,w,dtype=np.float32),np.linspace(0,1,h,dtype=np.float32));self.names=tuple(self.counts)
     def apply(self,out,a,depth,controls,i,strength,budget,palette,cut=False):
         beat,bass,mid,high,energy,change,phrase=map(float,controls)
@@ -21,13 +33,15 @@ class Choreography:
         self.history.append((np.uint8(np.clip(cv.resize(out,(sw,sh),interpolation=cv.INTER_AREA)*255,0,255)),np.uint8(np.clip(cv.resize(a,(sw,sh),interpolation=cv.INTER_AREA)*255,0,255))))
         # Sparse sustained compositions. Distinct primary effects, with the whole
         # library available on later accents. No fixed-time or silent flashes.
-        if hit>.42 and self.previous<=.42 and i-self.start>=42:
+        ordinal=self.cues.get(i) if self.cues is not None else None
+        local=self.cues is None and hit>.42 and (self.previous<=.42 or hit-self.previous>.18) and i-self.start>=42
+        if ordinal is not None or local:
             order=ORDERS.get(self.mode,(0,1,2,3,4,5))
             if self.mode=='all_fusion':
                 scores=np.array([mid+phrase,1-energy+change,bass+high,beat+bass,phrase+change,energy+beat],np.float32)
                 if self.events:scores[self.effect]-=3
                 self.effect=int(np.argmax(scores))
-            else:self.effect=order[self.events%6]
+            else:self.effect=order[(self.events if ordinal is None else ordinal)%6]
             self.start=i;self.events+=1
         self.previous=hit;age=i-self.start
         if not 0<=age<30:return out,a,depth
@@ -39,7 +53,7 @@ class Choreography:
             # new subject invented when the matte is absent.
             if np.any(a>.5) and (self.effect==4 or (delayed is not None and delayed[1].max()>127)):
                 self.counts[self.names[self.effect]]+=1
-                shift=round(w*(.28 if self.effect==0 else .35));m=np.float32([[1,0,-shift],[0,1,0]])
+                shift=round(w*(.28 if self.effect==0 else .35))*(1 if self.events%2 else -1);m=np.float32([[1,0,-shift],[0,1,0]])
                 mirror=cv.flip(out,1) if self.effect==4 else cv.resize(delayed[0],(w,h)).astype(np.float32)/255
                 ghost=cv.warpAffine(mirror,m,(w,h),borderMode=cv.BORDER_REFLECT_101)
                 matte=cv.warpAffine(cv.flip(a,1) if self.effect==4 else cv.resize(delayed[1],(w,h)).astype(np.float32)/255,m,(w,h))
@@ -55,6 +69,9 @@ class Choreography:
             field=burn_field(self.x,self.y,age/29,1 if self.events%2 else -1)
             warm=np.array([.18,.57,1.],np.float32)
             out=out+(warm-out)*(field[...,None]*alpha*level*.52)
+            # Dark film gate, with a drifting burn confined to the environment.
+            gate=np.clip((np.maximum(np.abs(self.x-.5),np.abs(self.y-.5))-.39)*12,0,1)
+            out*=1-(gate*bg*level*.45)[...,None]
         elif self.effect==2:
             self.counts[self.names[self.effect]]+=1
             # Larger material movement only outside confirmed foreground.

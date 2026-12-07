@@ -1,0 +1,104 @@
+"""Clock-exact extruded glyph planes. Relative-depth occlusion, not a 3D scene mesh."""
+import cv2 as cv
+import numpy as np
+from PIL import Image,ImageDraw,ImageFont
+from studio_cinematic_captions import words_on_clock
+from studio_impact_words import choose
+
+
+def select(words,total,layers,controls=None):
+    """Only schedule fully contained events inside shared cinematic shots."""
+    from studio_evolution import config,ACTIVE_MODES
+    eligible=[x for x in layers if x.get('kind')=='editorial' and x.get('mode') in ACTIVE_MODES and config(x).get('shared_sync')]
+    excluded=[]
+    def allowed(r):
+        match=next((x for x in eligible if x['at']<=r['start'] and r['end']<=x['at']+x['length']),None)
+        if match is None or (match['at']==0 and config(match).get('original_emblem') and r['start']<36):excluded.append(r['start']);return False
+        if any(x.get('kind') in ('title','tracked','visual','participant') and x['at']<r['end'] and r['start']<x['at']+x['length'] for x in layers):
+            excluded.append(r['start']);return False
+        return True
+    def salience(r):
+        if controls is None:return 0.
+        # Measure nearby audio emphasis, without moving the authored word onset.
+        at=r['start'];span=controls[max(0,at-2):min(total,at+5),:6]
+        return float(span.max()) if span.size else 0.
+    events=choose(words_on_clock(words,total),total,eligible=allowed,salience=salience) if words else []
+    return events,excluded
+
+
+def recognized_words(rows,duration):
+    """Require actual reported word confidence; do not prompt or invent motifs."""
+    from studio_sequence_vocal import measured
+    words=[w for line in measured(rows,duration) for w in line['words']]
+    return [w for w in words if w.get('probability',0)>=.65]
+
+
+def glyph(text,w,h):
+    size=max(10,round(h*.24));maxw=round(w*.82)
+    while True:
+        try:font=ImageFont.truetype('DejaVuSans-Bold.ttf',size)
+        except OSError:font=ImageFont.load_default(size=size)
+        box=font.getbbox(text,stroke_width=1)
+        if box[2]-box[0]<=maxw or size<=10:break
+        size-=max(1,size//12)
+    width=box[2]-box[0]+8;height=box[3]-box[1]+8
+    im=Image.new('L',(width,height));ImageDraw.Draw(im).text((4-box[0],4-box[1]),text,font=font,fill=255,stroke_width=1)
+    scale=min(1.,w*.82/im.width,h*.36/im.height)
+    if scale<1:im=im.resize((max(2,round(im.width*scale)),max(2,round(im.height*scale))),Image.Resampling.LANCZOS)
+    return np.asarray(im,dtype=np.float32)/255
+
+
+class SceneWords:
+    def __init__(self,events,w,h,mode):
+        self.events=events;self.w=w;self.h=h;self.mode=mode;self.cache={};self.positions={};self.visible=set();self.occluded=0;self.depth_qualified=0;self.frames=0
+
+    def apply(self,frame,matte,depth,i):
+        event=next((x for x in self.events if x['start']<=i<x['end']),None)
+        if event is None:return frame
+        start=event['start'];age=i-start;length=event['end']-start
+        h,w=self.h,self.w
+        if start not in self.cache:self.cache[start]=glyph(event['text'],w,h)
+        mask=self.cache[start];gh,gw=mask.shape
+        # Use the same combined visibility mask for placement and compositing.
+        cover=np.ones((h,w),np.float32);qualified=False
+        if matte is not None and matte.shape==cover.shape and .003<float((matte>.5).mean())<.68:
+            from studio_scene_polish import behind_possible
+            cover=1-np.clip(matte,0,1)
+            if behind_possible(matte,depth):
+                plane=(float(np.percentile(depth[matte>.8],25))+float(np.percentile(depth[matte<.1],75)))*.5
+                cover*=1-np.clip((depth-plane)/.10,0,1);qualified=True
+        # Pick a stable, readable placement from actual foreground occupancy.
+        # Prefer modest occlusion; never cover the performer to recover a word.
+        if start not in self.positions:
+            preferred=.27 if self.mode not in ('kinetic_underground','nocturnal_ritual') else .71
+            occupied=1-cover
+            choices=[]
+            for y in (preferred,1-preferred,.50,.17,.83):
+                for x in (.50,.35,.65,.20,.80):
+                    cx=float(np.clip(x*w,gw*.57,w-gw*.57));cy=float(np.clip(y*h,gh*.59,h-gh*.59))
+                    px,py=round(cx-gw/2),round(cy-gh/2);crop=occupied[py:py+gh,px:px+gw]
+                    if crop.shape!=mask.shape:continue
+                    overlap=float((crop*mask).sum()/max(1.,mask.sum()))
+                    score=abs(overlap-.08)+max(0.,overlap-.20)*6+abs(x-.5)*.13+abs(y-preferred)*.12
+                    choices.append((score,cx,cy))
+            self.positions[start]=min(choices)[1:] if choices else (w*.5,preferred*h)
+        cx,cy=self.positions[start]
+        t=min(1.,age/7);settle=1-(1-t)**3;scale=.72+.28*settle if self.mode=='cinematic_surrealism' else 1.12-.12*settle
+        skew=(1-settle)*(.15 if self.mode in ('liquid_chrome','kinetic_underground') else -.10)
+        dx=gw*scale*.5;dy=gh*scale*.5
+        quad=np.float32([[cx-dx,cy-dy+skew*gh],[cx+dx,cy-dy-skew*gh],[cx+dx*(1-.08*(1-t)),cy+dy],[cx-dx*(1-.08*(1-t)),cy+dy]])
+        mat=cv.getPerspectiveTransform(np.float32([[0,0],[gw-1,0],[gw-1,gh-1],[0,gh-1]]),quad)
+        front=cv.warpPerspective(mask,mat,(w,h));n=max(2,round(h*.018));k=np.zeros((n+1,round(n*.65)+1),np.uint8)
+        cv.line(k,(k.shape[1]-1,n),(0,0),1,1)
+        extrude=cv.dilate(front,k,anchor=(k.shape[1]-1,n))
+        ink=np.float32([.20,.96,.35] if event['priority'] else [.93,.93,.93]);fade=min(1.,(length-age)/5)
+        if qualified:self.depth_qualified+=1
+        if float((front*(1-cover)).sum())>1:self.occluded+=1
+        alpha=np.clip(extrude-front*.85,0,1)*cover*fade*.75
+        out=frame+(ink*.22-frame)*alpha[...,None]
+        alpha=front*cover*fade*.92
+        if float(alpha.sum())>1:self.visible.add(start);self.frames+=1
+        out=out+(ink-out)*alpha[...,None]
+        return out
+
+    def report(self):return {'planned':len(self.events),'visible_events':len(self.visible),'visible_frames':self.frames,'matte_occluded_frames':self.occluded,'depth_qualified_frames':self.depth_qualified,'scope':'Animated perspective glyph planes with extrusion and relative-depth/matte occlusion; not metric 3D'}

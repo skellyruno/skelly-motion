@@ -43,7 +43,7 @@ class Request(BaseModel):
     mode:str=Field(default='direct',pattern=r'^(direct|film|semantic|documentary)$')
     review_picture:bool=False
     deep_review:bool=False
-    caption_style:str=Field(default='off',pattern=r'^(off|subtitles|word-highlight|impact-words)$')
+    caption_style:str=Field(default='off',pattern=r'^(off|subtitles|word-highlight|impact-words|scene-impact-words)$')
     caption_words:list[dict]=Field(default_factory=list,max_length=10000)
     encoder:str=Field(default='auto',pattern=r'^(auto|cpu|gpu)$')
     format:str=Field(default='720p',pattern=r'^(720p|1080p|2160p|portrait|square)$')
@@ -941,7 +941,10 @@ def build_router(*,project_dir,read_project,broll_library,brand_asset,probe_medi
             if body.format=='2160p' and any(x['kind'] in ('tracked','participant','editorial') for x in s['layers']):raise ValueError('Use 1080p for tracking, participant and editorial layers until UHD validation is complete')
             words=tl.remap_words(data.get('original_words') or [],s['base']);caption_ass=None;caption_vtt=None
             w,h=SEQUENCE_FORMATS[body.format]
-            if body.caption_style!='off':
+            scene_impact=body.caption_style=='scene-impact-words'
+            if scene_impact:
+                words=body.caption_words or ([] if any(x['kind'] in ('music','stem') and x['gain']>0 for x in s['layers']) else words)
+            if body.caption_style not in ('off','scene-impact-words'):
                 from studio_cinematic_captions import build,build_vtt
                 if body.caption_words:words=body.caption_words
                 caption_ass=build(words,s['base']['frames'],w,h,body.caption_style,**({'directions':s['layers']} if body.caption_style=='impact-words' else {}))
@@ -956,6 +959,7 @@ def build_router(*,project_dir,read_project,broll_library,brand_asset,probe_medi
                         extra={'caption_ass':caption_ass} if caption_ass else {}
                         if any(x.get('kind')=='editorial' and (x.get('music_sync') or x.get('original_emblem')) for x in s['layers']):
                             extra['timed_words']=body.caption_words or words
+                        if scene_impact:extra.update(scene_impact=True,timed_words=words,recognize_words=recognize_audio)
                         encoding=renderer.render(s,a,out,width=w,height=h,cancel=lambda:check_cancel(job),progress=progress,encoder=body.encoder,**extra)
                         if not isinstance(encoding,dict):encoding={}
                         if body.review_picture:
@@ -965,8 +969,13 @@ def build_router(*,project_dir,read_project,broll_library,brand_asset,probe_medi
                             from studio_sequence_deep_review import review as deep_review
                             with job_lock:jobs[job].update(stage='export_quality_review',progress=99)
                             encoding['deep_review']=deep_review(out,s['base']['frames'],cancel=lambda:check_cancel(job))
+                        if scene_impact:
+                            from studio_cinematic_captions import build_vtt
+                            report=encoding.get('scene_impact',{});recognized=report.pop('words',[])
+                            resolved_vtt=build_vtt(recognized,s['base']['frames']) if recognized else 'WEBVTT\n\n'
+                        else:resolved_vtt=caption_vtt
                         check_cancel(job);caption=out.with_suffix('.vtt');temp=caption.with_suffix('.tmp')
-                        try:temp.write_text(caption_vtt if caption_vtt is not None else edit.to_vtt(edit.cues_from_words(words)),encoding='utf-8');os.replace(temp,caption)
+                        try:temp.write_text(resolved_vtt if resolved_vtt is not None else edit.to_vtt(edit.cues_from_words(words)),encoding='utf-8');os.replace(temp,caption)
                         finally:temp.unlink(missing_ok=True)
                         if caption_ass:
                             path=out.with_suffix('.ass');temp=path.with_suffix('.ass.tmp')

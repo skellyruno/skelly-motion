@@ -29,14 +29,14 @@ def run(args, cancel, timeout=1800, *, cwd=None):
         finally:
             if p.poll() is None:p.kill();p.wait()
 
-def render(state,assets,target,*,width=1280,height=720,cancel=lambda:None,progress=lambda n:None,encoder="cpu",caption_ass=None,timed_words=None):
+def render(state,assets,target,*,width=1280,height=720,cancel=lambda:None,progress=lambda n:None,encoder="cpu",caption_ass=None,timed_words=None,scene_impact=False,recognize_words=None):
     seq.validate(state,assets);total=state['base']['frames'];seconds=total/30; samples=total*1600
     target=Path(target).absolute()
     if target.exists() or target.is_symlink():raise FileExistsError('Refusing to overwrite sequence output')
     def media(key):return str(Path(assets[key]['path']).resolve())
     with tempfile.TemporaryDirectory(prefix='sequence-',dir=target.parent) as tmp:
         tmp=Path(tmp);base=tmp/'base.mov'
-        prepared=None if caption_ass or 'analog_ritual' in state else quality.picture_copy_source(state,assets,width,height)
+        prepared=None if caption_ass or scene_impact or 'analog_ritual' in state else quality.picture_copy_source(state,assets,width,height)
         copy_picture=prepared is not None
         reusable=prepared or quality.normalized_base_source(state,assets,width,height)
         if reusable is not None:base=reusable;progress(65)
@@ -80,7 +80,7 @@ def render(state,assets,target,*,width=1280,height=720,cancel=lambda:None,progre
                 filters.append(f'[{video}][{label}]overlay=eof_action=pass:repeatlast=0:enable=gte(t\\,{at}/30)*lt(t\\,{at+n}/30)[v{i+1}]');video=f'v{i+1}'
             elif x['kind']=='editorial':
                 shot=tmp/f'editorial-{i}.mp4'
-                if x.get('mode') in editorial.MODES and (x.get('music_sync') or x.get('original_emblem')):
+                if x.get('mode') in editorial.MODES and (x.get('music_sync') or x.get('original_emblem') or (scene_impact and editorial.config(x).get('shared_sync'))):
                     pending.append((len(editorial_layers),x,shot));editorial_layers.append(None)
                 else:editorial_layers.append({'id':x['id'],**editorial.render(base,x,shot,width,height,cancel=cancel,models=editorial_models)})
                 args+=['-i',str(shot)]
@@ -122,6 +122,8 @@ def render(state,assets,target,*,width=1280,height=720,cancel=lambda:None,progre
             filters.append(f'[{bed}][key]sidechaincompress=threshold=0.025:ratio=5:attack=20:release=250[ducked]');audio.append('ducked')
         mix=[voice]+audio
         filters.append(''.join(f'[{x}]' for x in mix)+f'amix=inputs={len(mix)}:normalize=0,alimiter=limit=0.95:level=0:latency=1,aresample=48000,apad,atrim=end_sample={samples},asetpts=N/SR/TB[aout]')
+        impact_report=None
+        if scene_impact and not pending:raise ValueError('Scene impact words require shared cinematic editorial shots')
         if pending:
             from studio_editorial_clock import mix_pcm,phrase_points,plan_accents
             mix_tail=filters[mix_start:]
@@ -129,6 +131,22 @@ def render(state,assets,target,*,width=1280,height=720,cancel=lambda:None,progre
             if any(x.get('shared_sync') for _,x,_ in pending):
                 from studio_stem_controls import build as stem_controls
                 editorial_models.music.stems,editorial_models.music.stem_evidence=stem_controls(state,assets,cancel)
+            separated_voice=None
+            if any(editorial.config(x).get('shared_sync') for _,x,_ in pending):
+                from studio_auto_stems import separate
+                if not editorial_models.music.stems:
+                    tracks,evidence,separated_voice=separate(mixed,total,tmp,cancel)
+                    editorial_models.music.stems=tracks;editorial_models.music.stem_evidence=evidence
+            if scene_impact:
+                from studio_scene_words import select,recognized_words
+                source='supplied timings'
+                if not timed_words:
+                    if recognize_words is None:raise ValueError('Install local speech recognition or supply timed words')
+                    if total>18000:raise ValueError('Automatic word recognition is limited to 600 seconds')
+                    timed_words=recognized_words(recognize_words(separated_voice or mixed,total/30,cancel),total/30);source='local recognition, confidence >= 0.65'
+                controls=editorial_models.music.shot(mixed,0,total,(),cancel)[0] if total<=18000 else None
+                editorial_models.impact,excluded=select(timed_words,total,state['layers'],controls)
+                impact_report={'source':source,'recognized_words':len(timed_words),'events':editorial_models.impact,'excluded_ticks':excluded,'words':timed_words}
             boundaries=phrase_points(timed_words,total)
             plans=plan_accents(mixed,[x for _,x,_ in pending],boundaries,cancel)
             # Reuse the exact mix, rather than remixing after picture analysis.
@@ -171,8 +189,8 @@ def render(state,assets,target,*,width=1280,height=720,cancel=lambda:None,progre
         final_picture_review=None
         if any(x['kind']=='editorial' and x.get('adaptive_finish') for x in state['layers']):
             from studio_final_review import review_movie,editorial_summary,isolated_ranges
-            ranges=[] if caption_ass else isolated_ranges(state)
+            ranges=[] if caption_ass or scene_impact else isolated_ranges(state)
             final_picture_review=review_movie(delivery,total,tmp/'review.rgb',run,cancel,reference=base,intervals=ranges)
             final_picture_review['editorial']=editorial_summary(editorial_layers)
         cancel();seq.validate(state,assets);publish_staged(delivery,target);progress(100)
-        return {"encoder":selected,"fallback":fallback,"gpu_scope":"No picture re-encode" if copy_picture else "Final H.264 encoding only","review":review,"headroom":headroom,"base_reused":reusable is not None,"tracking":tracking,"participants":participants,"editorial":editorial_layers,**({"final_picture_review":final_picture_review} if final_picture_review is not None else {}),**({"analog_ritual":analog_report} if analog_report else {})}
+        return {"encoder":selected,"fallback":fallback,"gpu_scope":"No picture re-encode" if copy_picture else "Final H.264 encoding only","review":review,"headroom":headroom,"base_reused":reusable is not None,"tracking":tracking,"participants":participants,"editorial":editorial_layers,**({"scene_impact":impact_report} if impact_report is not None else {}),**({"final_picture_review":final_picture_review} if final_picture_review is not None else {}),**({"analog_ritual":analog_report} if analog_report else {})}

@@ -18,6 +18,7 @@ PROFILES={
     'all_fusion':(.92,.92,.92,.92,.92,.92),
 }
 NEW_MODES={'kinetic_underground','cinematic_surrealism','all_fusion'}
+SCENE_INK={'liminal_echo':(.32,.78,.43),'nocturnal_ritual':(.18,.48,.92),'liquid_chrome':(.88,.83,.75),'kinetic_underground':(.32,.80,.72),'cinematic_surrealism':(.83,.29,.57),'skelly_signature':(.14,.90,.25),'all_fusion':(.35,.79,.58)}
 CHANNELS=('beat','bass','mid','high','energy','change','phrase')
 RATE_MIN=534
 
@@ -136,6 +137,8 @@ class SharedEffects:
         self.x=self.xx/w;self.y=self.yy/h
         from studio_choreography import Choreography
         self.choreography=Choreography(mode,w,h)
+        from studio_scene_staging import Stage
+        self.stage=Stage(mode,w,h)
     def apply(self,out,a,depth,controls,i,strength,budget,palette,*,cut=False):
         if cut:self.history.clear()
         w,h=self.w,self.h;beat,bass,mid,high,energy,change,phrase=map(float,controls)
@@ -150,19 +153,29 @@ class SharedEffects:
             weights/=weights.sum();target=.35*self.profile+.65*(weights@np.array([PROFILES[k] for k in keys],np.float32))
             self.fusion_mix=.85*self.fusion_mix+.15*target;p=self.fusion_mix
             self.fusion_leaders[keys[int(np.argmax(weights))]]+=1
+        # Scene ink follows the direction; the owner-selected palette remains
+        # an influence, while the emblem has its own independent color rule.
+        palette=.78*np.array(SCENE_INK[self.mode],np.float32)+.22*np.asarray(palette,np.float32)
         level=float(strength)*float(budget)
         drive=np.array([max(beat,bass),max(mid,phrase,change),max(bass,high),max(energy*.30,change),max(high,beat*.35),max(phrase,change,beat*.40)],np.float32)*p*level
         drive/=max(1.,float(drive.sum())/2.6)
         camera,echo,glass,fog,optical,layout=map(float,drive)
         alpha=a[...,None];good=bool(np.any(a>.5));t=i/30
         if good and len(self.history)>=12 and echo>.06:
-            old=self.history[-12].astype(np.float32)/255
-            moved=cv.warpAffine(old,np.array([[1,0,-.13*w],[0,1,0]],np.float32),(w,h))
-            out=out+(palette-out)*(moved[...,None]*(1-alpha)*echo*.70);self.counts['apparition']+=1
+            picture,old=self.history[-12];m=np.array([[1,0,-.13*w],[0,1,0]],np.float32)
+            old=cv.resize(old,(w,h),interpolation=cv.INTER_LINEAR).astype(np.float32)/255
+            moved=cv.warpAffine(old,m,(w,h))
+            ghost=cv.warpAffine(cv.resize(picture,(w,h),interpolation=cv.INTER_LINEAR).astype(np.float32)/255,m,(w,h),borderMode=cv.BORDER_REFLECT_101)
+            # Preserve recorded texture in the double instead of painting a
+            # flat colored matte. Horror can emphasize it, others stay lighter.
+            ghost=np.clip(np.power(ghost,.76)*.76+palette*.24,0,1)
+            out=out+(ghost-out)*(moved[...,None]*(1-alpha)*echo*(.74 if self.mode=='liminal_echo' else .50));self.counts['apparition']+=1
         if good and layout>.12:
             mirrored=cv.flip(a,1)*(1-a)*layout*.42
             out=out+(cv.flip(out,1)-out)*mirrored[...,None]
-        if good:self.history.append(np.rint(a*255).astype(np.uint8))
+        if good:
+            sw=min(w,320);sh=max(1,round(h*sw/w))
+            self.history.append((np.uint8(np.clip(cv.resize(out,(sw,sh),interpolation=cv.INTER_AREA)*255,0,255)),np.uint8(np.clip(cv.resize(a,(sw,sh),interpolation=cv.INTER_AREA)*255,0,255))))
         else:self.history.clear()
         if glass>.06:
             dx=np.sin(self.y*18+t*2.2)*w*.028*glass
@@ -191,4 +204,6 @@ class SharedEffects:
                 # Inherited dark editorial canvas/optical frame, never white paper.
                 edge=max(1,round(h*.055*layout));out[:edge]*=1-.72*layout;out[-edge:]*=1-.72*layout
                 self.counts['editorial']+=1
-        return self.choreography.apply(out,a,depth,controls,i,strength,budget,palette,cut)
+        out,a,depth=self.choreography.apply(out,a,depth,controls,i,strength,budget,palette,cut)
+        ordinal=self.choreography.cues.get(self.choreography.start) if self.choreography.cues is not None else None
+        return self.stage.apply(out,a,depth,controls,i,strength,budget,palette,ordinal=ordinal,cut=cut)

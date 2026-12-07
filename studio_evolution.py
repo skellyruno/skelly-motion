@@ -158,7 +158,7 @@ def _mix(a,b,t):return a*(1-t)+b*t
 
 
 class Direction:
-    def __init__(self,cfg,w,h,n,*,peaks=(),audio_evidence='not requested',emblem=None,opening_allowed=True,shared_controls=None,shared_evidence=None,impact=()):
+    def __init__(self,cfg,w,h,n,*,peaks=(),audio_evidence='not requested',emblem=None,opening_allowed=True,shared_controls=None,shared_evidence=None,impact=(),closing_allowed=True):
         self.cfg=config(cfg);self.w=w;self.h=h;self.n=n;self.center=np.array([.5,.5],np.float32);self.history=deque(maxlen=13)
         self.xx,self.yy=np.meshgrid(np.arange(w,dtype=np.float32),np.arange(h,dtype=np.float32));self.x=self.xx/w;self.y=self.yy/h
         self.sx=cv.resize(self.x,(max(16,w//4),max(16,h//4)));self.sy=cv.resize(self.y,(max(16,w//4),max(16,h//4)))
@@ -172,7 +172,7 @@ class Direction:
         self.shared_controls=shared_controls;self.shared_evidence=shared_evidence or {'status':'not requested'}
         if self.shared_effects is not None and 'choreography_cues' in self.shared_evidence:
             self.shared_effects.choreography.cues=dict(self.shared_evidence['choreography_cues'])
-        self.peaks=tuple(peaks);self.audio_evidence=audio_evidence;self.emblem=emblem;self.opening_allowed=opening_allowed;self.emblem_side={};self.emblem_frames=0;self.behind_emblem_frames=0
+        self.peaks=tuple(peaks);self.audio_evidence=audio_evidence;self.emblem=emblem;self.opening_allowed=opening_allowed;self.closing_allowed=closing_allowed;self.emblem_side={};self.emblem_frames=0;self.behind_emblem_frames=0
         self.review=adaptive.ShotReview();self.depth_frames=0;self.depth_evidence='not requested';self.budget_sum=0.;self.edge_frames=0;self.codec_evidence=None;self.visibility_recovery=0.;self.detail_repairs=0;self.grade_repairs=0;self.grade_gain=0.;self.depth_key_frames=0;self.graphic_cache={};self.graphic_positions={};self.graphic_visibility={};self.graphic_protected_frames=0;self.deferred_title=None
 
     def title(self,frame,heading,sub,t,light=False):
@@ -211,6 +211,11 @@ class Direction:
         else:a=np.zeros_like(a)
         self.detail.append(detail_score(frame,a if good else None))
         alpha=a[...,None];opening=1-ease(i/36);closing=ease((i-(self.n-42))/42)
+        # Interior shared shots must not repeatedly fade to black or retrigger
+        # opening titles. Keep legacy editorial behavior unchanged.
+        if self.shared_effects is not None:
+            if not self.opening_allowed:opening=0.
+            if not self.closing_allowed:closing=0.
         # Long envelopes, no repetitive on/off flashes. Preserve current source tick.
         accent=max(window(i,int(self.n*.22),int(self.n*.45)),window(i,int(self.n*.58),int(self.n*.80)))
         palette=np.asarray(PALETTES[self.cfg.get('palette','green')],np.float32)
@@ -302,12 +307,12 @@ class Direction:
             # occluded by the current subject. No full-frame delayed video.
             if self.previous is not None and cv.absdiff(cv.resize(frame,(96,54)),self.previous).mean()>40:self.history.clear()
             self.previous=cv.resize(frame,(96,54))
-            if good and len(self.history)>=12 and accent>0:
+            if self.shared_effects is None and good and len(self.history)>=12 and accent>0:
                 for delay,shift,color in [(12,-.16,palette*.58),(6,.13,palette*.78)]:
                     old=self.history[-delay].astype(np.float32)/255;m=np.array([[1,0,shift*w],[0,1,0]],np.float32);moved=cv.warpAffine(old,m,(w,h),flags=cv.INTER_LINEAR)
                     out=_mix(out,np.array(color,np.float32),moved[...,None]*(1-alpha)*accent*s*(.52 if mode=='skelly_signature' else .66))
             if not good:self.history.clear()
-            self.history.append(np.rint(a*255).astype(np.uint8))
+            if self.shared_effects is None:self.history.append(np.rint(a*255).astype(np.uint8))
             if mode=='skelly_signature' and metal_accent>.005 and good:
                 # Only a narrow highlight on the subject, not a global warp.
                 highlight=np.clip((lum-.35)*2,0,1)[...,None]*alpha
@@ -380,7 +385,7 @@ class Direction:
         return result
 
     def report(self):
-        return dict(mode=self.cfg['mode'],scene_words=self.scene_words.report() if self.scene_words is not None else {},shared_music=self.shared_evidence,choreography=dict(self.shared_effects.choreography.counts) if self.shared_effects is not None else {},choreography_combinations=self.shared_effects.choreography.combinations if self.shared_effects is not None else 0,choreography_history_fallbacks=self.shared_effects.choreography.history_fallbacks if self.shared_effects is not None else 0,shared_effect_frames=dict(self.shared_effects.counts) if self.shared_effects is not None else {},fusion_emphasis=dict(self.shared_effects.fusion_leaders) if self.cfg['mode']=='all_fusion' and self.shared_effects is not None else {},frames=self.n,matte_frames=self.mask_frames,detail_score=round(float(np.mean(self.detail)),4) if self.detail else 0.,exposure_corrections=self.large_steps,music_evidence=self.audio_evidence,accent_frames=list(self.peaks),original_emblem_frames=self.emblem_frames,behind_emblem_frames=self.behind_emblem_frames,graphic_protected_frames=self.graphic_protected_frames,technical_review=self.review.report(),mean_effect_budget=round(self.budget_sum/max(1,self.review.frames),4),relative_depth_frames=self.depth_frames,relative_depth_evidence=self.depth_evidence,trimap_refined_frames=self.edge_frames,codec_review=self.codec_evidence,foreground_detail_repairs=self.detail_repairs,grade_repair_frames=self.grade_repairs,grade_loss_reduction=round(self.grade_gain,5),depth_key_frames=self.depth_key_frames,mean_visibility_recovery=round(self.visibility_recovery/max(1,self.n),4),scope='Local picture composite; lighting and haze are artistic 2D effects, not reconstructed scene radiometry')
+        return dict(mode=self.cfg['mode'],scene_words=self.scene_words.report() if self.scene_words is not None else {},shared_music=self.shared_evidence,choreography=dict(self.shared_effects.choreography.counts) if self.shared_effects is not None else {},choreography_combinations=self.shared_effects.choreography.combinations if self.shared_effects is not None else 0,choreography_history_fallbacks=self.shared_effects.choreography.history_fallbacks if self.shared_effects is not None else 0,stage_frames=dict(self.shared_effects.stage.counts) if self.shared_effects is not None else {},stage_visibility_lifts=self.shared_effects.stage.visibility_lifts if self.shared_effects is not None else 0,mean_stage_scale=round(self.shared_effects.stage.scale_sum/max(1,self.shared_effects.stage.frames),4) if self.shared_effects is not None else None,shared_effect_frames=dict(self.shared_effects.counts) if self.shared_effects is not None else {},fusion_emphasis=dict(self.shared_effects.fusion_leaders) if self.cfg['mode']=='all_fusion' and self.shared_effects is not None else {},frames=self.n,matte_frames=self.mask_frames,detail_score=round(float(np.mean(self.detail)),4) if self.detail else 0.,exposure_corrections=self.large_steps,music_evidence=self.audio_evidence,accent_frames=list(self.peaks),original_emblem_frames=self.emblem_frames,behind_emblem_frames=self.behind_emblem_frames,graphic_protected_frames=self.graphic_protected_frames,technical_review=self.review.report(),mean_effect_budget=round(self.budget_sum/max(1,self.review.frames),4),relative_depth_frames=self.depth_frames,relative_depth_evidence=self.depth_evidence,trimap_refined_frames=self.edge_frames,codec_review=self.codec_evidence,foreground_detail_repairs=self.detail_repairs,grade_repair_frames=self.grade_repairs,grade_loss_reduction=round(self.grade_gain,5),depth_key_frames=self.depth_key_frames,mean_visibility_recovery=round(self.visibility_recovery/max(1,self.n),4),scope='Local picture composite; lighting and haze are artistic 2D effects, not reconstructed scene radiometry')
 
 
 def render_variants(base,at,n,outputs,w,h,*,cancel=lambda:None,model=None,depth_model=None,analysis_audio=None,phrase_boundaries=(),planned_accents=None,models=None):
@@ -416,7 +421,8 @@ def render_variants(base,at,n,outputs,w,h,*,cancel=lambda:None,model=None,depth_
                 depth_tracker=TemporalDepth(selected_depth,max_side=320,refine_edges=True)
                 depth_evidence='relative inverse depth, not metric geometry'
     impact=[dict(r,start=r['start']-at,end=r['end']-at) for r in models.impact if at<=r['start'] and r['end']<=at+n]
-    engines=[Direction(c,w,h,n,peaks=peaks if c.get('music_sync') or c.get('original_emblem') else (),audio_evidence=evidence if c.get('music_sync') or c.get('original_emblem') else 'not requested',emblem=art if c.get('original_emblem') else None,opening_allowed=at==0,shared_controls=shared_controls if c.get('shared_sync') else None,shared_evidence=shared_evidence if c.get('shared_sync') else None,impact=impact if c.get('shared_sync') else ()) for c in configs];procs=[];paths=[];logs=[];cap=cv.VideoCapture(str(base))
+    cap=cv.VideoCapture(str(base));source_frames=round(cap.get(cv.CAP_PROP_FRAME_COUNT))
+    engines=[Direction(c,w,h,n,peaks=peaks if c.get('music_sync') or c.get('original_emblem') else (),audio_evidence=evidence if c.get('music_sync') or c.get('original_emblem') else 'not requested',emblem=art if c.get('original_emblem') else None,opening_allowed=at==0,shared_controls=shared_controls if c.get('shared_sync') else None,shared_evidence=shared_evidence if c.get('shared_sync') else None,impact=impact if c.get('shared_sync') else (),closing_allowed=source_frames>0 and at+n>=source_frames) for c in configs];procs=[];paths=[];logs=[]
     for c,e in zip(configs,engines):
         if c.get('relative_depth') and (c['mode'] in ('nocturnal_ritual','skelly_signature') or c.get('shared_sync')):e.depth_evidence=depth_evidence
     expected=[{} for _ in engines];sample_ticks=set(edges.review_points(n))

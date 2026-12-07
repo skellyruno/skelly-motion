@@ -89,7 +89,7 @@ def decode(path,at,n,cancel):
 class MusicClock:
     """Export-local full soundtrack cache, falling back to bounded shot analysis."""
     def __init__(self):self.key=None;self.controls=None;self.evidence=None;self.stems=[];self.stem_evidence={'status':'mixed audio only','roles':[]}
-    def shot(self,path,at,n,boundaries,cancel):
+    def shot(self,path,at,n,boundaries,cancel,*,global_boundaries=(),impact_ticks=()):
         from studio_media_probe import stamp
         from studio_sequence_quality import probe
         path=Path(path);key=(str(path.resolve()),stamp(path))
@@ -103,14 +103,19 @@ class MusicClock:
             part,evidence=decode(path,at,n,cancel);result=np.zeros((n,len(CHANNELS)),np.float32)
             if part is not None:result[:min(n,len(part))]=part[:n]
             evidence=dict(evidence,scope='shot-local')
-        for f in boundaries:
-            if 0<=f<n:
-                k=min(12,n-f);result[f:f+k,6]=np.maximum(result[f:f+k,6],np.exp(-np.arange(k)/4))
+        # Include the tail of a phrase pulse that starts in the preceding shot.
+        for f in sorted(set(boundaries)|{tick-at for tick in (*global_boundaries,*impact_ticks) if at-11<=tick<at+n}):
+            lo=max(0,f);hi=min(n,f+12)
+            if lo<hi:result[lo:hi,6]=np.maximum(result[lo:hi,6],np.exp(-np.arange(lo-f,hi-f)/4))
         from studio_stem_controls import overlay
         result=overlay(result,at,self.stems);evidence['stems']=self.stem_evidence
         if evidence['scope']=='full soundtrack':
             from studio_choreography import cue_events
-            cues=cue_events(overlay(self.controls,0,self.stems))
+            global_controls=overlay(self.controls,0,self.stems)
+            for tick in set(global_boundaries)|set(impact_ticks):
+                if 0<=tick<len(global_controls):
+                    k=min(12,len(global_controls)-tick);global_controls[tick:tick+k,6]=np.maximum(global_controls[tick:tick+k,6],np.exp(-np.arange(k)/4))
+            cues=cue_events(global_controls,priority=impact_ticks)
             evidence['choreography_cues']=[[tick-at,j] for j,tick in enumerate(cues) if at<=tick<at+n]
         cancel()
         if stamp(path)!=key[1]:raise ValueError('Music clock source changed')

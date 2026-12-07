@@ -50,7 +50,7 @@ def glyph(text,w,h):
 
 class SceneWords:
     def __init__(self,events,w,h,mode):
-        self.events=events;self.w=w;self.h=h;self.mode=mode;self.cache={};self.positions={};self.visible=set();self.occluded=0;self.depth_qualified=0;self.frames=0
+        self.events=events;self.w=w;self.h=h;self.mode=mode;self.cache={};self.positions={};self.visible=set();self.occluded=0;self.depth_qualified=0;self.frames=0;self.visibility=[];self.repositions={}
 
     def apply(self,frame,matte,depth,i):
         event=next((x for x in self.events if x['start']<=i<x['end']),None)
@@ -88,17 +88,47 @@ class SceneWords:
         dx=gw*scale*.5;dy=gh*scale*.5
         quad=np.float32([[cx-dx,cy-dy+skew*gh],[cx+dx,cy-dy-skew*gh],[cx+dx*(1-.08*(1-t)),cy+dy],[cx-dx*(1-.08*(1-t)),cy+dy]])
         mat=cv.getPerspectiveTransform(np.float32([[0,0],[gw-1,0],[gw-1,gh-1],[0,gh-1]]),quad)
-        front=cv.warpPerspective(mask,mat,(w,h));n=max(2,round(h*.018));k=np.zeros((n+1,round(n*.65)+1),np.uint8)
+        front=cv.warpPerspective(mask,mat,(w,h))
+        # A camera move or moving performer can invalidate an initially good
+        # placement. Move only when readability is severely compromised, and
+        # only when the actual projected glyph has a substantially better fit.
+        initial=float((front*cover).sum()/max(1.,front.sum()))
+        if initial<.40 and self.repositions.get(start,0)<2:
+            ys,xs=np.where(front>.001)
+            if len(xs):
+                x0,x1,y0,y1=int(xs.min()),int(xs.max())+1,int(ys.min()),int(ys.max())+1
+                patch=front[y0:y1,x0:x1];mass=max(1.,float(patch.sum()));choices=[]
+                for dx in (0,-round(w*.12),round(w*.12),-round(w*.24),round(w*.24)):
+                    for dy in (0,-round(h*.16),round(h*.16),-round(h*.32),round(h*.32)):
+                        if not 0<=x0+dx<x1+dx<=w or not 0<=y0+dy<y1+dy<=h:continue
+                        visible=float((patch*cover[y0+dy:y1+dy,x0+dx:x1+dx]).sum()/mass)
+                        if visible>=.57 and visible>=initial+.22:
+                            choices.append((abs(dx)/w+abs(dy)/h+(1-visible)*.35,dx,dy))
+                if choices:
+                    _,dx,dy=min(choices);front=cv.warpAffine(front,np.float32([[1,0,dx],[0,1,dy]]),(w,h))
+                    self.positions[start]=(cx+dx,cy+dy);self.repositions[start]=self.repositions.get(start,0)+1
+        n=max(2,round(h*.018));k=np.zeros((n+1,round(n*.65)+1),np.uint8)
         cv.line(k,(k.shape[1]-1,n),(0,0),1,1)
         extrude=cv.dilate(front,k,anchor=(k.shape[1]-1,n))
         ink=np.float32([.20,.96,.35] if event['priority'] else [.93,.93,.93]);fade=min(1.,(length-age)/5)
+        # Directional bevel shading and a soft contact shadow on visible
+        # background only. Estimate local illumination from the actual picture;
+        # this is image-space lighting, not calibrated world geometry.
+        light=cv.GaussianBlur(cv.resize(frame,(48,27),interpolation=cv.INTER_AREA),(5,5),1.2)
+        light=cv.resize(light,(w,h),interpolation=cv.INTER_LINEAR).mean(axis=2)
+        grad=cv.Sobel(front,cv.CV_32F,1,0,ksize=3)+cv.Sobel(front,cv.CV_32F,0,1,ksize=3)
+        bevel=np.clip(.84+.18*light+.13*np.clip(grad,-1,1),.67,1.15)
+        shadow=cv.GaussianBlur(cv.warpAffine(front,np.float32([[1,0,n*.6],[0,1,n*.9]]),(w,h)),(0,0),max(.7,n*.6))
+        frame=frame*(1-(shadow*cover*fade*.32)[...,None])
+        ink=np.clip(ink[None,None,:]*bevel[...,None]+np.maximum(grad,0).clip(0,1)[...,None]*.06,0,1)
         if qualified:self.depth_qualified+=1
         if float((front*(1-cover)).sum())>1:self.occluded+=1
         alpha=np.clip(extrude-front*.85,0,1)*cover*fade*.75
         out=frame+(ink*.22-frame)*alpha[...,None]
         alpha=front*cover*fade*.92
+        self.visibility.append(float((front*cover).sum()/max(1.,front.sum())))
         if float(alpha.sum())>1:self.visible.add(start);self.frames+=1
         out=out+(ink-out)*alpha[...,None]
         return out
 
-    def report(self):return {'planned':len(self.events),'visible_events':len(self.visible),'visible_frames':self.frames,'matte_occluded_frames':self.occluded,'depth_qualified_frames':self.depth_qualified,'scope':'Animated perspective glyph planes with extrusion and relative-depth/matte occlusion; not metric 3D'}
+    def report(self):return {'planned':len(self.events),'visible_events':len(self.visible),'visible_frames':self.frames,'matte_occluded_frames':self.occluded,'depth_qualified_frames':self.depth_qualified,'minimum_visible_fraction':round(min(self.visibility),4) if self.visibility else None,'readability_repositions':sum(self.repositions.values()),'scope':'Animated perspective glyph planes, image-space bevel lighting and relative-depth/matte occlusion; not metric 3D'}

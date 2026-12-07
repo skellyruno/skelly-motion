@@ -107,3 +107,21 @@ def reference_transitions(shots,refs):
             status='shared' if left&right else 'changed' if left and right else 'missing_assignment'
             rows.append(dict(before=a['id'],after=b['id'],kind=kind,status=status,shared=sorted(left&right)))
     return rows
+
+
+def exposure_consensus(lifted,raw):
+    """Borrow uncertain edges from a second actual inference only on agreement.
+
+    A global disagreement or competing crop is not evidence of missing limbs.
+    Never create new foreground outside the primary weak support.
+    """
+    if raw.shape!=lifted.shape or not np.isfinite(raw).all() or raw.min()<0 or raw.max()>1.00001:return lifted,False
+    a=lifted>.5;b=raw>.5;na=int(a.sum());nb=int(b.sum())
+    if min(na,nb)<12 or not .65<=nb/na<=1.55:return lifted,False
+    if np.count_nonzero(a&b)/max(1,np.count_nonzero(a|b))<.65:return lifted,False
+    core=lifted>.78
+    if core.sum()<12 or float((raw[core]>.5).mean())<.85:return lifted,False
+    uncertain=(lifted>.12)&(lifted<.78)
+    if not uncertain.any():return lifted,False
+    out=lifted.copy();out[uncertain]=.65*lifted[uncertain]+.35*raw[uncertain]
+    return out,True

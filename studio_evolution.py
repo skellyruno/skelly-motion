@@ -85,12 +85,13 @@ class Matte:
     def __init__(self,model,region,*,focused=False):
         self.model=model;self.region=region;self.gray=None;self.prev=None;self.misses=0;self.i=0
         self.fresh=0;self.warped=0;self.rejected=0;self.cuts=0;self.reused=0;self.last_area=None;self.discontinuities=0
-        self.focused=focused;self.focused_frames=0;self.recovered_fragments=0;self.cut_color=None;self.motion_color=None;self.color_rejected_pixels=0
+        self.focused=focused;self.focused_frames=0;self.recovered_fragments=0;self.cut_color=None;self.motion_color=None;self.color_rejected_pixels=0;self.exposure_checks=0;self.exposure_agreements=0
         self.lut=np.rint(255*(np.arange(256)/255)**.60).astype(np.uint8)
 
     def update(self,frame):
         h,w=frame.shape[:2];scale=320/max(h,w);sw=max(32,round(w*scale));sh=max(32,round(h*scale));small=cv.resize(frame,(sw,sh),interpolation=cv.INTER_AREA)
-        lifted=cv.LUT(cv.GaussianBlur(small,(3,3),.6),self.lut) if cv.cvtColor(small,cv.COLOR_BGR2GRAY).mean()<65 else small
+        low_light=cv.cvtColor(small,cv.COLOR_BGR2GRAY).mean()<65
+        lifted=cv.LUT(cv.GaussianBlur(small,(3,3),.6),self.lut) if low_light else small
         gray=cv.cvtColor(lifted,cv.COLOR_BGR2GRAY);prior=None;cut=False
         color=adaptive.cut_sample(small) if self.focused else None
         motion_color=adaptive.chroma_frame(small) if self.focused else None
@@ -115,6 +116,9 @@ class Matte:
             l,r=round(x*sw),round((x+rw)*sw);top,bottom=round(y*sh),round((y+rh)*sh)
             crop=lifted[top:bottom,l:r];q=np.asarray(self.model.probability(crop),np.float32);self.fresh+=1
             if q.shape!=crop.shape[:2] or not np.isfinite(q).all() or q.min()<0 or q.max()>1.00001:raise RuntimeError('Invalid performer model output')
+            if self.focused and low_light and self.fresh%2==0:
+                raw=np.asarray(self.model.probability(small[top:bottom,l:r]),np.float32);self.exposure_checks+=1
+                q,agreed=narrative_finish.exposure_consensus(q,raw);self.exposure_agreements+=int(agreed)
             p=np.zeros_like(gray,dtype=np.float32);p[top:bottom,l:r]=q
             count,lab,stats,_=cv.connectedComponentsWithStats((p>.48).astype(np.uint8),8)
             ids=sorted(range(1,count),key=lambda j:int(stats[j,cv.CC_STAT_AREA]),reverse=True)
@@ -160,7 +164,7 @@ class Direction:
         self.previous=None;self.mask_frames=0;self.last_luma=None;self.large_steps=0;self.detail=[]
         self.title_cache={}
         self.peaks=tuple(peaks);self.audio_evidence=audio_evidence;self.emblem=emblem;self.opening_allowed=opening_allowed;self.emblem_side={};self.emblem_frames=0;self.behind_emblem_frames=0
-        self.review=adaptive.ShotReview();self.depth_frames=0;self.depth_evidence='not requested';self.budget_sum=0.;self.edge_frames=0;self.codec_evidence=None;self.visibility_recovery=0.;self.detail_repairs=0;self.grade_repairs=0;self.grade_gain=0.;self.depth_key_frames=0;self.graphic_cache={};self.graphic_positions={};self.deferred_title=None
+        self.review=adaptive.ShotReview();self.depth_frames=0;self.depth_evidence='not requested';self.budget_sum=0.;self.edge_frames=0;self.codec_evidence=None;self.visibility_recovery=0.;self.detail_repairs=0;self.grade_repairs=0;self.grade_gain=0.;self.depth_key_frames=0;self.graphic_cache={};self.graphic_positions={};self.graphic_visibility={};self.graphic_protected_frames=0;self.deferred_title=None
 
     def title(self,frame,heading,sub,t,light=False):
         if not heading:return frame
@@ -333,9 +337,14 @@ class Direction:
             plate=self.graphic_cache[key]
             if plate is not None and opacity>.005:
                 # Freeze a placement for each opening/closing title, not every frame.
-                event=(key,i>=self.n//2)
+                # Short shots have overlapping title windows: do not jump corners.
+                event=(key,self.n>78 and i>=self.n//2)
                 if event not in self.graphic_positions:self.graphic_positions[event]=polish.graphic_position(out,plate,a if good else None)
-                out=polish.composite_plate(out,plate,self.graphic_positions[event],opacity)
+                position=self.graphic_positions[event]
+                visibility=polish.graphic_visibility(plate,position,a if good else None,self.graphic_visibility.get(event,1.))
+                self.graphic_visibility[event]=visibility
+                self.graphic_protected_frames+=int(visibility<.99)
+                out=polish.composite_plate(out,plate,position,opacity*visibility)
         # Limit effect-created global exposure jumps; never claim photosensitivity certification.
         mean=float(cv.transform(out,np.array([[.0722,.7152,.2126]],np.float32)).mean())
         if self.last_luma is not None and abs(mean-self.last_luma)>.10:
@@ -346,7 +355,7 @@ class Direction:
         return result
 
     def report(self):
-        return dict(mode=self.cfg['mode'],frames=self.n,matte_frames=self.mask_frames,detail_score=round(float(np.mean(self.detail)),4) if self.detail else 0.,exposure_corrections=self.large_steps,music_evidence=self.audio_evidence,accent_frames=list(self.peaks),original_emblem_frames=self.emblem_frames,behind_emblem_frames=self.behind_emblem_frames,technical_review=self.review.report(),mean_effect_budget=round(self.budget_sum/max(1,self.review.frames),4),relative_depth_frames=self.depth_frames,relative_depth_evidence=self.depth_evidence,trimap_refined_frames=self.edge_frames,codec_review=self.codec_evidence,foreground_detail_repairs=self.detail_repairs,grade_repair_frames=self.grade_repairs,grade_loss_reduction=round(self.grade_gain,5),depth_key_frames=self.depth_key_frames,mean_visibility_recovery=round(self.visibility_recovery/max(1,self.n),4),scope='Local picture composite; lighting and haze are artistic 2D effects, not reconstructed scene radiometry')
+        return dict(mode=self.cfg['mode'],frames=self.n,matte_frames=self.mask_frames,detail_score=round(float(np.mean(self.detail)),4) if self.detail else 0.,exposure_corrections=self.large_steps,music_evidence=self.audio_evidence,accent_frames=list(self.peaks),original_emblem_frames=self.emblem_frames,behind_emblem_frames=self.behind_emblem_frames,graphic_protected_frames=self.graphic_protected_frames,technical_review=self.review.report(),mean_effect_budget=round(self.budget_sum/max(1,self.review.frames),4),relative_depth_frames=self.depth_frames,relative_depth_evidence=self.depth_evidence,trimap_refined_frames=self.edge_frames,codec_review=self.codec_evidence,foreground_detail_repairs=self.detail_repairs,grade_repair_frames=self.grade_repairs,grade_loss_reduction=round(self.grade_gain,5),depth_key_frames=self.depth_key_frames,mean_visibility_recovery=round(self.visibility_recovery/max(1,self.n),4),scope='Local picture composite; lighting and haze are artistic 2D effects, not reconstructed scene radiometry')
 
 
 def render_variants(base,at,n,outputs,w,h,*,cancel=lambda:None,model=None,depth_model=None,analysis_audio=None,phrase_boundaries=(),planned_accents=None,models=None):
@@ -432,7 +441,7 @@ def render_variants(base,at,n,outputs,w,h,*,cancel=lambda:None,model=None,depth_
             if p.poll() is None:p.kill();p.wait()
             if p.stdin and not p.stdin.closed:p.stdin.close()
         for log in logs:log.close()
-    evidence={'model':'verified person probability' if tracker else 'not configured; subject effects bypassed','fresh':tracker.fresh if tracker else 0,'warped':tracker.warped if tracker else 0,'rejected':tracker.rejected if tracker else 0,'short_recovery':tracker.reused if tracker else 0,'cuts':tracker.cuts if tracker else 0,'spatial_discontinuities':tracker.discontinuities if tracker else 0,'focused_refinements':tracker.focused_frames if tracker else 0,'recovered_fragments':tracker.recovered_fragments if tracker else 0,'chroma_rejected_pixels':tracker.color_rejected_pixels if tracker else 0}
+    evidence={'model':'verified person probability' if tracker else 'not configured; subject effects bypassed','fresh':tracker.fresh if tracker else 0,'warped':tracker.warped if tracker else 0,'rejected':tracker.rejected if tracker else 0,'short_recovery':tracker.reused if tracker else 0,'cuts':tracker.cuts if tracker else 0,'spatial_discontinuities':tracker.discontinuities if tracker else 0,'focused_refinements':tracker.focused_frames if tracker else 0,'recovered_fragments':tracker.recovered_fragments if tracker else 0,'chroma_rejected_pixels':tracker.color_rejected_pixels if tracker else 0,'exposure_checks':tracker.exposure_checks if tracker else 0,'exposure_agreements':tracker.exposure_agreements if tracker else 0}
     reports=[dict(e.report(),subject_evidence=evidence,phrase_boundary_count=len(local_boundaries) if c.get('music_sync') or c.get('original_emblem') else 0) for c,e in zip(configs,engines)]
     comparison=polish.compare_reports(reports)
     return [dict(r,variant_comparison=comparison) for r in reports]

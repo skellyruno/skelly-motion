@@ -50,3 +50,39 @@ def shortlist(takes):
     min_flags=min(flags(t) for t in eligible)
     eligible=[t for t in eligible if flags(t)<=min_flags+.001]
     return {'ids':[t['id'] for t in eligible],'basis':'least sampled dark/still duration among previously qualified takes; owner review required'}
+
+
+def continuity_shortlist(takes,appearance):
+    """Advisory Pareto review within equally qualified technical alternatives.
+
+    Require the same authored scene boundaries on every candidate. Never use
+    whole-frame embeddings as identity evidence or silently resolve tradeoffs.
+    """
+    ids=shortlist(takes)['ids']
+    if len(ids)<2:return {'status':'not_applicable','ids':ids}
+    by_id={t['id']:t for t in takes};neural={t['id']:t for t in appearance.get('takes',[])}
+    rows={};keys=None
+    for ident in ids:
+        grade=by_id[ident].get('boundary_continuity',[])
+        signature=lambda row:(row['side'],row['shot'],tuple(row['shared_references']))
+        order=sorted(signature(x) for x in grade)
+        if not order or (keys is not None and keys!=order):return {'status':'incomplete_boundaries','ids':ids}
+        keys=order
+        rows[ident]=[v for row in sorted(grade,key=signature) for v in (row['luma_delta'],row['chroma_delta'])]
+    if appearance.get('status')=='sampled':
+        for ident in ids:
+            observed=neural.get(ident,{}).get('scene_boundaries',[])
+            if sorted(signature(x) for x in observed)!=keys:return {'status':'incomplete_boundaries','ids':ids}
+            rows[ident].extend(v for row in sorted(observed,key=signature) for v in (-row['median'],-row['minimum']))
+        scope='grade and neural scene/look evidence'
+    else:scope='grade evidence only'
+    if any(not math.isfinite(x) for row in rows.values() for x in row):return {'status':'incomplete_boundaries','ids':ids}
+    # Require a meaningful improvement and no meaningful regression on any
+    # shared boundary; leave competing artistic choices tied for owner review.
+    tolerances=np.array([.015,.015]*len(keys)+([.04,.04]*len(keys) if scope.startswith('grade and') else []))
+    def dominates(a,b):
+        delta=np.array(rows[a])-np.array(rows[b])
+        return bool(np.all(delta<=tolerances) and np.any(delta < -tolerances))
+    preferred=[i for i in ids if not any(dominates(j,i) for j in ids if i!=j)]
+    # Tolerance-based comparisons can form cycles; do not hide any candidates.
+    return {'status':'advisory','ids':preferred or ids,'technical_ids':ids,'basis':scope,'scope':'Comparable authored location/look boundaries only; no character identity or automatic artistic selection.'}

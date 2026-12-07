@@ -4,7 +4,7 @@ import re
 import subprocess
 from pathlib import Path
 import numpy as np
-from studio_music_shot_clock import boundary
+from studio_music_shot_clock import boundary,improve_boundaries
 from studio_narrative_finish import narrative,shot_order
 
 RATE=16000
@@ -152,10 +152,12 @@ def plan(samples,style='narrative',lyrics=()):
     for sec in sections:
         a,b=sec['start'],sec['end'];p=a
         desired=round(FPS*base*(1.25-.55*sec['activity']))
+        cuts=[a]
         while p<b:
-            target=boundary(p,b,desired,anchors,lines)
+            p=boundary(p,b,desired,anchors,lines);cuts.append(p)
+        cuts=improve_boundaries(cuts,anchors,lines,desired)
+        for p,target in zip(cuts,cuts[1:]):
             shots.append({'id':len(shots)+1,'section':sec['id'],'start':p,'end':target,'framing':framing[len(shots)%len(framing)],'motion':('restrained','flow','accent')[min(2,int(sec['activity']*3))], 'review_lyric_split':any(l['start']<target<l['end'] for l in lines)})
-            p=target
     arc=narrative(shots,sections,lines,total)
     # Shared, deterministic 30fps effect controls, independent of the rendering backend.
     pos=np.minimum(np.arange(total)*100/FPS,len(e)-1)

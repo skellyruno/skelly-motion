@@ -1,7 +1,7 @@
 """Conservative optional native trimap refinement using existing color evidence."""
 import cv2 as cv
 import numpy as np
-from studio_mv_edge_matte import refine_edge
+from studio_mv_edge_matte import refine_alpha
 
 
 def refine(frame, alpha):
@@ -10,7 +10,7 @@ def refine(frame, alpha):
     if max(h,w)>1920 or min(h,w)<16:return alpha,False
     # Restrict the operation to the existing support and a narrow uncertainty band.
     radius=max(1,min(4,round(min(h,w)/360)))
-    try:_,candidate,info=refine_edge(frame,alpha,radius=radius)
+    try:candidate,info=refine_alpha(frame,alpha,radius=radius)
     except ValueError:return alpha,False
     if info['trusted_fraction']<.08:return alpha,False
     out=np.where((alpha>.03)&(alpha<.97),candidate,alpha).astype(np.float32)

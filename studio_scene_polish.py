@@ -118,3 +118,18 @@ def compare_reports(reports):
         ranked.append((bool(codec.get('needs_review')),round(damage,6),i))
     best=min(ranked)[:2] if ranked else None
     return {'technical_candidates':[i for flag,damage,i in ranked if (flag,damage)==best], 'scope':'Equal best sampled technical defect rate; owner decides artistic quality'}
+
+
+def graphic_visibility(plate,position,matte,previous=1.):
+    """Stable lower-third: fade rather than jump when the performer crosses it.
+
+    Use alpha-weighted coverage of visible artwork, not the bounding box.
+    Decrease immediately to protect the subject; recover over several frames.
+    """
+    if matte is None:return min(1.,previous+.16)
+    x,y=position;h,w=plate.shape[:2];crop=matte[y:y+h,x:x+w]
+    if crop.shape!=(h,w):return 0.
+    alpha=plate[:,:,3].astype(np.float32)/255
+    coverage=float(np.sum(alpha*np.clip(crop,0,1))/max(1e-6,float(alpha.sum())))
+    target=float(np.clip((.34-coverage)/.24,0,1))
+    return min(target,previous+.16)

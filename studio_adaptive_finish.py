@@ -37,12 +37,13 @@ class ShotReview:
         self.previous=None;self.previous_color=None;self.previous_mask=None;self.previous_output=None
         self.frames=0;self.cuts=0;self.uncertain=0;self.valid_masks=0
         self.black=0;self.clipped=0;self.detail_loss=0;self.exposure_jump=0
-        self.motion=0.;self.budget=1.
+        self.motion=0.;self.budget=1.;self.source_darkening=0;self.source_rgb=None
 
     def observe(self,frame,matte):
         thumb=cv.resize(frame,(96,54),interpolation=cv.INTER_AREA)
         gray=cv.cvtColor(thumb,cv.COLOR_BGR2GRAY).astype(np.float32)/255
         color=cut_sample(thumb);cut=False;motion=0.
+        self.source_rgb=thumb
         if self.previous is not None:
             delta=float(np.mean(np.abs(gray-self.previous)))
             cut=delta>.16 or color_cut(self.previous_color,color)
@@ -61,12 +62,16 @@ class ShotReview:
         self.budget=min(target,.8*self.budget+.2*target) if target<self.budget else .85*self.budget+.15*target
         return {'cut':cut,'uncertain':uncertain,'budget':self.budget}
 
-    def inspect(self,output):
+    def inspect(self,output,*,relative=False):
         if self.previous is None:raise RuntimeError('Observe source first')
-        g=cv.cvtColor(cv.resize(output,(96,54),interpolation=cv.INTER_AREA),cv.COLOR_BGR2GRAY).astype(np.float32)/255
+        thumb=cv.resize(output,(96,54),interpolation=cv.INTER_AREA)
+        g=cv.cvtColor(thumb,cv.COLOR_BGR2GRAY).astype(np.float32)/255
         source=self.previous
         if g.mean()<.025 and g.std()<.025 and (source.mean()>.05 or source.std()>.04):self.black+=1
-        if (g>.98).mean()>(source>.98).mean()+.08:self.clipped+=1
+        if (g>.98).mean()>(source>.98).mean()+.08 or (relative and (thumb.max(2)>250).mean()>(self.source_rgb.max(2)>250).mean()+.12):self.clipped+=1
+        if relative:
+            hi=float(np.percentile(source,85));out_hi=float(np.percentile(g,85))
+            if hi>=.16 and out_hi<.65*hi and float((source-g).mean())>.06:self.source_darkening+=1
         def detail(x):return float(np.abs(cv.Laplacian(x,cv.CV_32F)).mean())
         d=detail(source)
         if d>.035 and detail(g)<.35*d:self.detail_loss+=1
@@ -74,7 +79,7 @@ class ShotReview:
         self.previous_output=float(g.mean())
 
     def report(self):
-        return dict(frames=self.frames,cuts=self.cuts,matte_discontinuities=self.uncertain,valid_mattes=self.valid_masks,unexpected_black=self.black,added_clipping=self.clipped,detail_loss=self.detail_loss,exposure_jumps=self.exposure_jump,needs_review=bool(self.uncertain or self.black or self.clipped or self.detail_loss or self.exposure_jump),scope='Thumbnail technical diagnostics, not identity, aesthetics or safety certification')
+        return dict(frames=self.frames,cuts=self.cuts,matte_discontinuities=self.uncertain,valid_mattes=self.valid_masks,unexpected_black=self.black,added_clipping=self.clipped,detail_loss=self.detail_loss,exposure_jumps=self.exposure_jump,source_darkening=self.source_darkening,needs_review=bool(self.uncertain or self.black or self.clipped or self.detail_loss or self.exposure_jump or self.source_darkening),scope='Thumbnail technical diagnostics, not identity, aesthetics or safety certification')
 
 
 def depth_light(depth, matte):

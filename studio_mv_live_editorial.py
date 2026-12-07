@@ -36,10 +36,10 @@ def validate(state,layer):
         if at<t['at']+t['half'] and t['at']-t['half']<at+length:raise ValueError('Editorial shot cannot overlap a transition')
 
 
-def render(base,layer,output,width,height,*,cancel=lambda:None,performer_factory=None,analysis_audio=None,phrase_boundaries=(),planned_accents=None):
+def render(base,layer,output,width,height,*,cancel=lambda:None,performer_factory=None,analysis_audio=None,phrase_boundaries=(),planned_accents=None,models=None):
     if layer.get('mode') in MODES:
         from studio_evolution import render as evolution_render
-        return evolution_render(base,layer,output,width,height,cancel=cancel,analysis_audio=analysis_audio,phrase_boundaries=phrase_boundaries,planned_accents=planned_accents)
+        return evolution_render(base,layer,output,width,height,cancel=cancel,analysis_audio=analysis_audio,phrase_boundaries=phrase_boundaries,planned_accents=planned_accents,models=models)
     from studio_mv_scene_render import render_recipe
     cfg=config(layer);length=layer['length'];at=layer['at']
     shot={'mode':cfg['mode'],'delay_frames':cfg['delay_frames']}

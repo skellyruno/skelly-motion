@@ -117,12 +117,12 @@ def fragment_support(labels,ids,stats,prior):
     return support,count
 
 
-DEFECTS=('unexpected_black','added_clipping','detail_loss','exposure_jumps')
+DEFECTS=('unexpected_black','added_clipping','detail_loss','exposure_jumps','source_darkening')
 
 
 def should_retry(report):
     q=report['technical_review'];n=q['frames']
-    return 24<=n<=180 and sum(q[k] for k in DEFECTS)>=max(3,.05*n)
+    return 24<=n<=180 and sum(q.get(k,0) for k in DEFECTS)>=max(3,.05*n)
 
 
 def prefer_retry(original,candidate):
@@ -131,6 +131,9 @@ def prefer_retry(original,candidate):
     return (a['frames']==b['frames'] and not candidate['codec_review']['needs_review']
             and candidate['matte_frames']>=.95*original['matte_frames']
             and candidate['original_emblem_frames']>=original['original_emblem_frames']
+            and candidate.get('behind_emblem_frames',0)>=original.get('behind_emblem_frames',0)
+            and candidate.get('relative_depth_frames',0)>=original.get('relative_depth_frames',0)
+            and candidate.get('depth_key_frames',0)>=original.get('depth_key_frames',0)
             and candidate['accent_frames']==original['accent_frames']
-            and all(b[k]<=a[k] for k in DEFECTS)
-            and sum(a[k]-b[k] for k in DEFECTS)>=2)
+            and all(b.get(k,0)<=a.get(k,0) for k in DEFECTS)
+            and sum(a.get(k,0)-b.get(k,0) for k in DEFECTS)>=2)

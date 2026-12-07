@@ -5,6 +5,13 @@ import cv2 as cv
 import numpy as np
 
 
+def weak_support(current,prior):
+    """A missing detection is not proof that the previous performer remains."""
+    core=prior>.55
+    if int(core.sum())<12:return False
+    return float((current[core]>.20).mean())>=.55 and float(current[core].mean())>=.25
+
+
 def focus_probability(model, frame, probability, support):
     """Second inference on a small selected subject; preserve confident pixels."""
     h,w=probability.shape;core=probability>.78

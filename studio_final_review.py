@@ -84,7 +84,7 @@ def editorial_summary(rows):
     retries=[r.get('automatic_retry',{}) for r in measured]
     from studio_quality_refine import DEFECTS
     return {'reviewed_shots':len(measured),'shot_frames':sum(r['technical_review']['frames'] for r in measured),
-            'defects':{k:sum(r['technical_review'][k] for r in measured) for k in DEFECTS},
+            'defects':{k:sum(r['technical_review'].get(k,0) for r in measured) for k in DEFECTS},
             'retry_attempts':sum(bool(r.get('attempted')) for r in retries),
             'retry_accepts':sum(bool(r.get('accepted')) for r in retries),
             'retry_failures':sum(bool(r.get('failure')) for r in retries),

@@ -47,6 +47,8 @@ def render(state,assets,target,*,width=1280,height=720,cancel=lambda:None,progre
         audio_args=['-i',str(base)];audio_main=[filters[1]];audio_only=[filters[1]];audio_idx=1;pending=[]
         # Live participants are composited before explicitly allowed foreground labels.
         # Other picture effects cannot overlap a live layer; retain their relative order.
+        from studio_evolution import RenderModels
+        editorial_models=RenderModels()
         ordered=sorted(state['layers'],key=lambda x:x['kind']!='participant')
         for i,x in enumerate(ordered):
             n=x['length'];at=x['at'];dur=n/30;label=f'l{i}'
@@ -80,7 +82,7 @@ def render(state,assets,target,*,width=1280,height=720,cancel=lambda:None,progre
                 shot=tmp/f'editorial-{i}.mp4'
                 if x.get('mode') in editorial.MODES and (x.get('music_sync') or x.get('original_emblem')):
                     pending.append((len(editorial_layers),x,shot));editorial_layers.append(None)
-                else:editorial_layers.append({'id':x['id'],**editorial.render(base,x,shot,width,height,cancel=cancel)})
+                else:editorial_layers.append({'id':x['id'],**editorial.render(base,x,shot,width,height,cancel=cancel,models=editorial_models)})
                 args+=['-i',str(shot)]
                 filters.append(f'[{idx}:v]format=yuva420p,trim=end_frame={n},setpts=PTS-STARTPTS+{at}/30/TB[{label}]')
                 filters.append(f'[{video}][{label}]overlay=eof_action=pass:repeatlast=0:enable=gte(t\\,{at}/30)*lt(t\\,{at+n}/30)[v{i+1}]');video=f'v{i+1}'
@@ -130,7 +132,7 @@ def render(state,assets,target,*,width=1280,height=720,cancel=lambda:None,progre
             filters=[f for f in filters[:mix_start] if f not in audio_main]
             args+=['-i',str(mixed)];filters.append(f'[{idx}:a]asetpts=N/SR/TB[aout]');idx+=1
             for slot,x,shot in pending:
-                cancel();editorial_layers[slot]={'id':x['id'],**editorial.render(base,x,shot,width,height,cancel=cancel,analysis_audio=mixed,phrase_boundaries=boundaries,planned_accents=plans[x['id']])}
+                cancel();editorial_layers[slot]={'id':x['id'],**editorial.render(base,x,shot,width,height,cancel=cancel,analysis_audio=mixed,phrase_boundaries=boundaries,planned_accents=plans[x['id']],models=editorial_models)}
         analog_report=None
         if 'analog_ritual' in state:
             extra,parts,video,analog_report=analog.graph(state,video,idx,width,height,tmp);args+=extra;filters.extend(parts)

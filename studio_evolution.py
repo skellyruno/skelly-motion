@@ -59,6 +59,24 @@ def detail_score(frame, alpha=None):
     edge=np.abs(cv.Laplacian(g,cv.CV_32F));return round(float(np.clip(edge[mask].mean()*4+g[mask].std()*2,0,1)),4)
 
 
+class RenderModels:
+    """Lazy, export-local model sessions. Trackers still reset at every shot."""
+    def __init__(self):
+        self.person=None;self.depth=None
+
+    def performer(self):
+        if self.person is None and os.environ.get('SKELLYMOTION_PERFORMER_MODELS'):
+            from studio_performer import Performer
+            self.person=Performer(mask=True)
+        return self.person
+
+    def relative_depth(self):
+        if self.depth is None and os.environ.get('SKELLYMOTION_DEPTH_MODELS'):
+            from studio_scene_depth import RelativeDepth
+            self.depth=RelativeDepth()
+        return self.depth
+
+
 class Matte:
     """Fresh exposure-assisted inference every other tick, short flow transport.
     Do not propagate through cuts, competing components or long missing runs.
@@ -119,7 +137,7 @@ class Matte:
                     # Only uncertain edges borrow the prior; current strong evidence wins.
                     uncertain=(p>.20)&(p<.82);p[uncertain]=.68*p[uncertain]+.32*prior[uncertain]
                 self.misses=0
-            elif prior is not None and self.misses<2:
+            elif prior is not None and self.misses<2 and (not self.focused or narrative_finish.weak_support(p,prior)):
                 self.misses+=1;p=prior*.94;self.reused+=1
             else:p=np.zeros_like(gray,dtype=np.float32);self.misses+=1;self.rejected+=1
         else:p=prior;self.warped+=1
@@ -274,6 +292,8 @@ class Direction:
                 out=_mix(out,np.power(lum,.75)[...,None]*np.array([1.12,1.0,.94],np.float32),highlight*metal_accent*.24*s)
             out=self.title(out,self.cfg['heading'],'SKELLY / AFTER DARK' if mode=='skelly_signature' else '04 / LIMINAL HORROR',max(opening,closing),False)
         if self.cfg.get('adaptive_finish') and mode!='violet_editorial':
+            # Strength governs the whole artistic grade, not just overlays.
+            out=_mix(f,out,s)
             key=quality_refine.relative_key(depth,a) if good and self.cfg.get('relative_depth') else None
             if key is not None:
                 out=quality_refine.linear_key(out,key,s);self.depth_key_frames+=1
@@ -289,7 +309,7 @@ class Direction:
             out=cv.warpAffine(out,m,(w,h),flags=cv.INTER_LINEAR,borderMode=cv.BORDER_REFLECT_101)
             a=cv.warpAffine(a,m,(w,h),flags=cv.INTER_LINEAR,borderMode=cv.BORDER_CONSTANT)
             if depth is not None:depth=cv.warpAffine(depth,m,(w,h),flags=cv.INTER_LINEAR,borderMode=cv.BORDER_REFLECT_101)
-        out*=1-.45*closing
+        out*=1-.45*closing*(s if self.cfg.get('adaptive_finish') else 1.)
         if self.emblem is not None:
             if self.opening_allowed and i<min(36,self.n):
                 opacity=ease(i/4)*ease((min(36,self.n)-i)/10)
@@ -322,21 +342,20 @@ class Direction:
             self.large_steps+=1;limit=self.last_luma+float(np.clip(mean-self.last_luma,-.10,.10));out*=max(.1,limit)/max(.1,mean);mean=limit
         self.last_luma=mean
         result=np.uint8(np.clip(out*255+.5,0,255))
-        self.review.inspect(result)
+        self.review.inspect(result,relative=bool(self.cfg.get('adaptive_finish') and mode!='violet_editorial' and closing<.25 and self.emblem is None and self.deferred_title is None))
         return result
 
     def report(self):
         return dict(mode=self.cfg['mode'],frames=self.n,matte_frames=self.mask_frames,detail_score=round(float(np.mean(self.detail)),4) if self.detail else 0.,exposure_corrections=self.large_steps,music_evidence=self.audio_evidence,accent_frames=list(self.peaks),original_emblem_frames=self.emblem_frames,behind_emblem_frames=self.behind_emblem_frames,technical_review=self.review.report(),mean_effect_budget=round(self.budget_sum/max(1,self.review.frames),4),relative_depth_frames=self.depth_frames,relative_depth_evidence=self.depth_evidence,trimap_refined_frames=self.edge_frames,codec_review=self.codec_evidence,foreground_detail_repairs=self.detail_repairs,grade_repair_frames=self.grade_repairs,grade_loss_reduction=round(self.grade_gain,5),depth_key_frames=self.depth_key_frames,mean_visibility_recovery=round(self.visibility_recovery/max(1,self.n),4),scope='Local picture composite; lighting and haze are artistic 2D effects, not reconstructed scene radiometry')
 
 
-def render_variants(base,at,n,outputs,w,h,*,cancel=lambda:None,model=None,depth_model=None,analysis_audio=None,phrase_boundaries=(),planned_accents=None):
+def render_variants(base,at,n,outputs,w,h,*,cancel=lambda:None,model=None,depth_model=None,analysis_audio=None,phrase_boundaries=(),planned_accents=None,models=None):
     """One canonical decode and shared mask inference across reviewed alternatives."""
     if type(at) is not int or at<0 or type(n) is not int or not 24<=n<=MAX_FRAMES or any(type(v) is not int or v%2 or not 32<=v<=1920 for v in (w,h)) or not 1<=len(outputs)<=4:raise ValueError('Invalid evolution shot budget')
     base=Path(base);version=stamp(base);configs=[config(c) for c,_ in outputs];targets=[Path(p).absolute() for _,p in outputs]
     if len(set(targets))!=len(targets) or any(p.exists() or p.is_symlink() or p==base.resolve() for p in targets):raise ValueError('Use distinct new shot outputs')
-    if model is None and any(c['subject'] for c in configs) and os.environ.get('SKELLYMOTION_PERFORMER_MODELS'):
-        from studio_performer import Performer
-        model=Performer(mask=True)
+    models=models if models is not None else RenderModels()
+    if model is None and any(c['subject'] for c in configs):model=models.performer()
     regions={tuple(c['region']) for c in configs if c['subject']}
     if len(regions)>1:raise ValueError('Shared variants require the same subject region')
     tracker=Matte(model,next(iter(regions)),focused=all(c.get('adaptive_finish') for c in configs if c['subject'])) if model is not None and regions else None
@@ -355,10 +374,12 @@ def render_variants(base,at,n,outputs,w,h,*,cancel=lambda:None,model=None,depth_
     if want_depth:
         depth_evidence='optional model unavailable; 2D atmosphere fallback'
         if n>180:depth_evidence='shot exceeds 6-second relative-depth budget; 2D atmosphere fallback'
-        elif depth_model is not None or os.environ.get('SKELLYMOTION_DEPTH_MODELS'):
-            from studio_scene_depth import RelativeDepth,TemporalDepth
-            depth_tracker=TemporalDepth(depth_model if depth_model is not None else RelativeDepth(),max_side=320,refine_edges=True)
-            depth_evidence='relative inverse depth, not metric geometry'
+        else:
+            selected_depth=depth_model if depth_model is not None else models.relative_depth()
+            if selected_depth is not None:
+                from studio_scene_depth import TemporalDepth
+                depth_tracker=TemporalDepth(selected_depth,max_side=320,refine_edges=True)
+                depth_evidence='relative inverse depth, not metric geometry'
     engines=[Direction(c,w,h,n,peaks=peaks if c.get('music_sync') or c.get('original_emblem') else (),audio_evidence=evidence if c.get('music_sync') or c.get('original_emblem') else 'not requested',emblem=art if c.get('original_emblem') else None,opening_allowed=at==0) for c in configs];procs=[];paths=[];logs=[];cap=cv.VideoCapture(str(base))
     for c,e in zip(configs,engines):
         if c.get('relative_depth') and c['mode'] in ('nocturnal_ritual','skelly_signature'):e.depth_evidence=depth_evidence
@@ -417,9 +438,10 @@ def render_variants(base,at,n,outputs,w,h,*,cancel=lambda:None,model=None,depth_
     return [dict(r,variant_comparison=comparison) for r in reports]
 
 
-def render(base,layer,output,width,height,*,cancel=lambda:None,model=None,analysis_audio=None,phrase_boundaries=(),planned_accents=None):
+def render(base,layer,output,width,height,*,cancel=lambda:None,model=None,analysis_audio=None,phrase_boundaries=(),planned_accents=None,models=None):
+    models=models if models is not None else RenderModels()
     def attempt(cfg,path):
-        return render_variants(base,layer['at'],layer['length'],[(cfg,path)],width,height,cancel=cancel,model=model,analysis_audio=analysis_audio,phrase_boundaries=phrase_boundaries,planned_accents=planned_accents)[0]
+        return render_variants(base,layer['at'],layer['length'],[(cfg,path)],width,height,cancel=cancel,model=model,analysis_audio=analysis_audio,phrase_boundaries=phrase_boundaries,planned_accents=planned_accents,models=models)[0]
     if not layer.get('adaptive_finish') or layer['mode']=='violet_editorial' or layer['length']>180:
         return attempt(layer,output)
     output=Path(output).absolute();base_version=stamp(base);audio_version=stamp(analysis_audio) if analysis_audio is not None else None
@@ -430,7 +452,7 @@ def render(base,layer,output,width,height,*,cancel=lambda:None,model=None,analys
         if strength>.20 and quality_refine.should_retry(report):
             retry={'attempted':True,'accepted':False,'original_strength':strength,'candidate_strength':max(.15,strength*.70)}
             alt=Path(folder)/'challenger.mp4'
-            retry['original_defects']={k:report['technical_review'][k] for k in quality_refine.DEFECTS}
+            retry['original_defects']={k:report['technical_review'].get(k,0) for k in quality_refine.DEFECTS}
             try:
                 candidate=attempt(dict(layer,strength=retry['candidate_strength']),alt)
             except (RuntimeError,OSError,subprocess.SubprocessError,cv.error) as exc:
@@ -439,7 +461,7 @@ def render(base,layer,output,width,height,*,cancel=lambda:None,model=None,analys
                 # Cancellation, invalid settings and changed sources still propagate.
                 retry['failure']=type(exc).__name__
             else:
-                retry['candidate_defects']={k:candidate['technical_review'][k] for k in quality_refine.DEFECTS}
+                retry['candidate_defects']={k:candidate['technical_review'].get(k,0) for k in quality_refine.DEFECTS}
                 if quality_refine.prefer_retry(report,candidate):winner=alt;report=candidate;retry['accepted']=True
         cancel()
         if stamp(base)!=base_version or (audio_version is not None and stamp(analysis_audio)!=audio_version):raise ValueError('Editorial source changed during review')

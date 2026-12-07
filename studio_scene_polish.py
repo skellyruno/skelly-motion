@@ -113,7 +113,8 @@ def compare_reports(reports):
     ranked=[]
     for i,r in enumerate(reports):
         q=r['technical_review'];n=max(1,q['frames']);codec=r.get('codec_review') or {}
-        damage=sum(q[k] for k in ('unexpected_black','added_clipping','detail_loss','exposure_jumps'))/n
+        from studio_quality_refine import DEFECTS
+        damage=sum(q.get(k,0) for k in DEFECTS)/n
         ranked.append((bool(codec.get('needs_review')),round(damage,6),i))
     best=min(ranked)[:2] if ranked else None
     return {'technical_candidates':[i for flag,damage,i in ranked if (flag,damage)==best], 'scope':'Equal best sampled technical defect rate; owner decides artistic quality'}

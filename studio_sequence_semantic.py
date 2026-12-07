@@ -1,7 +1,7 @@
 """Optional, contrastive CLIP matching of actual shot windows to speech cues.
 No automatic download. Scores are relative evidence, not semantic certainty.
 """
-import math,os,re,subprocess,tempfile
+import hashlib,math,os,re,subprocess,tempfile
 from pathlib import Path
 from studio_director_intelligence import ai_request
 import studio_performance as perf
@@ -33,7 +33,7 @@ def match(windows, phrases, model, request=None, *, samples=2):
     if not windows or not phrases:return []
     if len(windows)>6 or len(phrases)>16:raise ValueError('Semantic inference budget exceeded')
     with tempfile.TemporaryDirectory(prefix='semantic-shots-') as folder:
-        files=[];valid=[];versions={}
+        files=[];valid=[];versions={};seen=set()
         for index,(key,path,offset,length) in enumerate(windows):
             pair=[];versions.setdefault(str(path),stamp(path))
             for frac in ((.20,.80) if samples==2 else (.15,.50,.85)):
@@ -42,7 +42,12 @@ def match(windows, phrases, model, request=None, *, samples=2):
                     r=subprocess.run(['ffmpeg','-v','error','-nostdin','-y','-ss',f'{(offset+length*frac)/30:.6f}','-i',str(path),'-frames:v','1','-vf','scale=384:384:force_original_aspect_ratio=decrease','-threads','1',str(p)],capture_output=True,timeout=12,**perf.windows_child_options(True))
                     if r.returncode==0 and p.is_file():pair.append(str(p))
                 except (OSError,subprocess.TimeoutExpired):pass
-            if len(pair)==samples:valid.append((key,offset,length));files.extend(pair)
+            if len(pair)==samples:
+                # Aliases or repeated identical frames cannot supply independent
+                # contrastive evidence. Keep the first exact decoded window.
+                fingerprint=tuple(hashlib.sha256(Path(p).read_bytes()).digest() for p in pair)
+                if fingerprint in seen:continue
+                seen.add(fingerprint);valid.append((key,offset,length));files.extend(pair)
         if len({x[0] for x in valid})<2:return [] # require a distinct source competitor
         texts=['A relevant illustration of: '+p[2][:180] for p in phrases]+['A blank screen, unrelated decorative image, or generic background']
         scores=request({'operation':'match','model':str(Path(model).resolve()),'images':files,'texts':texts},timeout=180).get('scores')

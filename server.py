@@ -37,6 +37,7 @@ import studio_viz as viz_lib
 import studio_proof as proof
 import studio_edit as edit
 import studio_demo_guard as demo_guard
+import studio_context_plan as context_plan_lib
 import studio_beat as beat
 import studio_mv as mv_lib
 import studio_mv_direction as mv_direction
@@ -4521,7 +4522,9 @@ class AutoEditRequest(BaseModel):
     intro_card: bool = False  # an animated title card at the start (when there is no intro clip)
     voice_cleanup: str = "off"  # off | light | medium | strong: rumble, noise and gentle compression on narration
     fillers: str = "off"  # off | basic (um, uh) | more (also "you know", "I mean", "sort of", "kind of")
-    zoom_mode: str = "motion"  # motion: follow what moves | ui: zoom to small sudden changes and mark them with a ring
+    zoom_mode: str = "motion"  # motion | ui | context (explicit authored window anchor)
+    context_plan: dict | None = None
+    caption_confidence_gate: bool = False  # opt-in; withhold uncertain automatic cues
     broll: bool = True  # cut in clips from your B-roll library when you say their keywords
 
 
@@ -4541,7 +4544,8 @@ def autoedit_options(body: AutoEditRequest) -> dict:
             "intro_outro": bool(body.intro_outro), "intro_card": bool(body.intro_card),
             "voice_cleanup": body.voice_cleanup if body.voice_cleanup in sa.CLEANUP_LEVELS else "off",
             "fillers": body.fillers if body.fillers in sa.FILLER_LEVELS else "off",
-            "zoom_mode": "ui" if body.zoom_mode == "ui" else "motion", "broll": bool(body.broll)}
+            "zoom_mode": body.zoom_mode if body.zoom_mode in ("ui", "context") else "motion", "broll": bool(body.broll),
+            "context_plan": body.context_plan, "caption_confidence_gate": bool(body.caption_confidence_gate)}
 
 
 def file_url(project_id: str, name: str) -> str:
@@ -5148,10 +5152,13 @@ def run_autoedit(project_id: str, job_id: str, opts: dict, settings: dict) -> No
         if filler_cuts:
             segments = sa.subtract_ranges(segments, filler_cuts) or segments
         zoom, ui_events = [], []
+        context_accepted = 0
         if opts["zoom"] != "off":
             with job_lock:
                 jobs[job_id].update(stage="autoedit_zoom", progress=4)
-            if opts["zoom_mode"] == "ui":
+            if opts["zoom_mode"] == "context":
+                zoom, context_accepted = context_plan_lib.context_zoom(source, opts.get("context_plan"), duration, segments)
+            elif opts["zoom_mode"] == "ui":
                 ui_events = focus.detect_ui_events(edit.activity_track(source, 0, duration, fps=5))
                 zoom = focus.plan_ui_zoom(ui_events, opts["zoom"])
             else:
@@ -5187,16 +5194,20 @@ def run_autoedit(project_id: str, job_id: str, opts: dict, settings: dict) -> No
             broll_plan = broll_lib.plan_broll(out_words, library, main_len) if library else []
 
         cues = edit.cues_from_words(out_words)
+        withheld_cues = 0
+        if opts.get("caption_confidence_gate"):
+            cues, withheld_cues = context_plan_lib.review_cues(cues, out_words)
         published = edit.shift_cues(cues, lead)  # captions for the finished file include the intro
         perf.atomic_write_json(p / "captions.json", published, ensure_ascii=False)
         (p / "captions.srt").write_text(edit.to_srt(published), encoding="utf-8")
         (p / "captions.vtt").write_text(edit.to_vtt(published), encoding="utf-8")
 
         ass_names: list[str] = []
-        if opts["captions"] and out_words:
+        if opts["captions"] and out_words and (not opts.get("caption_confidence_gate") or cues):
             caption_style = sanitize_settings({"aspect": "landscape", "mode": "line", "animation": "fade",
                                                "fontSize": 24, "position": 86})
-            create_ass(clips.lines_from_words(out_words, max_words=7), caption_style, W, H, p / "autoedit.ass")
+            caption_lines = edit.cue_lines(cues) if opts.get("caption_confidence_gate") else clips.lines_from_words(out_words, max_words=7)
+            create_ass(caption_lines, caption_style, W, H, p / "autoedit.ass")
             ass_names.append("autoedit.ass")
         if plan["callouts"] or plan["lower_thirds"]:
             edit.write_motion_ass(p / "motion.ass", brand, W, H, plan["callouts"], plan["lower_thirds"])
@@ -5255,7 +5266,8 @@ def run_autoedit(project_id: str, job_id: str, opts: dict, settings: dict) -> No
             "captions": {"srt": file_url(project_id, "captions.srt"), "vtt": file_url(project_id, "captions.vtt")},
             "seconds": round(total_len, 1), "removed_seconds": round(duration - main_len, 1),
             "zoomed": bool(zoom), "cues": len(cues), "posts": social,
-            "extras": {"fillers_removed": len(filler_cuts), "voice_cleanup": opts["voice_cleanup"], "broll": len(broll_plan),
+            "extras": {"context_windows_accepted": context_accepted, "caption_cues_withheld": withheld_cues,
+                       "fillers_removed": len(filler_cuts), "voice_cleanup": opts["voice_cleanup"], "broll": len(broll_plan),
                        "rings": len(rings), "zoom_mode": opts["zoom_mode"] if zoom else "off", "callouts": len(plan["callouts"]), "lower_thirds": len(plan["lower_thirds"]),
                        "sfx": len(plan["sfx"]) if sfx_path else 0, "music": music is not None,
                        "intro_clip": intro_clip is not None, "outro_clip": outro_clip is not None,

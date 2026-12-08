@@ -30,7 +30,11 @@ def recognized_words(rows,duration):
     """Require actual reported word confidence; do not prompt or invent motifs."""
     from studio_sequence_vocal import measured
     words=[w for line in measured(rows,duration) for w in line['words']]
-    return [w for w in words if w.get('probability',0)>=.65]
+    accepted=[];gap=False
+    for w in words:
+        if w.get('probability',0)<.65:gap=True;continue
+        accepted.append(dict(w,**({'phrase_break':True} if gap else {})));gap=False
+    return accepted
 
 
 def corroborate_words(vocal_rows,mix_rows,duration):
@@ -42,8 +46,8 @@ def corroborate_words(vocal_rows,mix_rows,duration):
     """
     from studio_voice_alignment import normalized
     vocal=recognized_words(vocal_rows,duration);mix=recognized_words(mix_rows,duration)
-    accepted=[];cursor=0
-    for word in vocal:
+    accepted=[];cursor=0;previous_v=-2;previous_m=-2
+    for vi,word in enumerate(vocal):
         token=normalized(word['text'])
         if not token:continue
         while cursor<len(mix) and mix[cursor]['start']<word['start']-.25:cursor+=1
@@ -54,7 +58,9 @@ def corroborate_words(vocal_rows,mix_rows,duration):
             if normalized(other['text'])==token and min(word['end'],other['end'])>max(word['start'],other['start']):
                 candidates.append((abs(other['start']-word['start']),j))
         if candidates:
-            _,j=min(candidates);accepted.append(dict(word));cursor=j+1
+            _,j=min(candidates)
+            gap=vi!=previous_v+1 or j!=previous_m+1 or word.get('phrase_break') or mix[j].get('phrase_break')
+            accepted.append(dict(word,**({'phrase_break':True} if gap else {})));cursor=j+1;previous_v=vi;previous_m=j
     return accepted,{'vocal_confident':len(vocal),'mix_confident':len(mix),'corroborated':len(accepted),'onset_tolerance_seconds':.25,'scope':'Same-model agreement; not human-verified lyrics'}
 
 
@@ -75,7 +81,7 @@ def glyph(text,w,h):
 
 class SceneWords:
     def __init__(self,events,w,h,mode):
-        self.events=events;self.w=w;self.h=h;self.mode=mode;self.cache={};self.positions={};self.visible=set();self.occluded=0;self.depth_qualified=0;self.frames=0;self.visibility=[];self.repositions={};self.unqualified_subject_frames=0;self.glyph_scales={}
+        self.events=events;self.w=w;self.h=h;self.mode=mode;self.cache={};self.positions={};self.visible=set();self.occluded=0;self.depth_qualified=0;self.frames=0;self.visibility=[];self.repositions={};self.unqualified_subject_frames=0;self.glyph_scales={};self.visible_motifs=set()
 
     def apply(self,frame,matte,depth,i,*,subject_expected=False):
         event=next((x for x in self.events if x['start']<=i<x['end']),None)
@@ -173,8 +179,10 @@ class SceneWords:
         out=frame+(ink*.22-frame)*alpha[...,None]
         alpha=front*cover*fade*.92
         self.visibility.append(float((front*cover).sum()/max(1.,front.sum())))
-        if float(alpha.sum())>1:self.visible.add(start);self.frames+=1
+        if float(alpha.sum())>1:
+            self.visible.add(start);self.frames+=1
+            if event.get('motif'):self.visible_motifs.add(event['motif'])
         out=out+(ink-out)*alpha[...,None]
         return out
 
-    def report(self):return {'planned':len(self.events),'visible_events':len(self.visible),'visible_frames':self.frames,'matte_occluded_frames':self.occluded,'depth_qualified_frames':self.depth_qualified,'minimum_visible_fraction':round(min(self.visibility),4) if self.visibility else None,'readability_repositions':sum(self.repositions.values()),'unqualified_subject_frames':self.unqualified_subject_frames,'minimum_glyph_scale':min(self.glyph_scales.values(),default=None),'scope':'Animated perspective glyph planes, image-space bevel lighting and relative-depth/matte occlusion; not metric 3D'}
+    def report(self):return {'planned':len(self.events),'visible_events':len(self.visible),'visible_frames':self.frames,'matte_occluded_frames':self.occluded,'depth_qualified_frames':self.depth_qualified,'minimum_visible_fraction':round(min(self.visibility),4) if self.visibility else None,'readability_repositions':sum(self.repositions.values()),'unqualified_subject_frames':self.unqualified_subject_frames,'minimum_glyph_scale':min(self.glyph_scales.values(),default=None),'visible_motifs':sorted(self.visible_motifs),'scope':'Animated perspective glyph planes, image-space bevel lighting and relative-depth/matte occlusion; not metric 3D'}

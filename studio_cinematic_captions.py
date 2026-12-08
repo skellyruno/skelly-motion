@@ -24,7 +24,7 @@ def words_on_clock(words,frames):
         if rows and rows[-1]['end']>lo:
             rows[-1]['end']=lo
             if rows[-1]['start']>=lo:rows.pop()
-        rows.append({'start':lo,'end':hi,'text':safe,**({'emphasis':True} if w.get('emphasis') is True else {})})
+        rows.append({'start':lo,'end':hi,'text':safe,**({'emphasis':True} if w.get('emphasis') is True else {}),**({'phrase_break':True} if w.get('phrase_break') is True else {})})
     if not rows:raise ValueError('No timed words visible on the sequence clock')
     return rows
 

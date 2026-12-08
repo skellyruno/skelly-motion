@@ -55,8 +55,19 @@ jobs:
           (cd bundle && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: skell-motion-offline-asr-small-en-linux-py313
-          path: bundle/
+          name: skell-motion-offline-asr-small-en-model
+          path: |
+            bundle/model/
+            bundle/model-revision.json
+            bundle/SHA256SUMS
+            bundle/smoke.json
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: skell-motion-offline-asr-linux-py313-wheels
+          path: bundle/wheels/
           compression-level: 0
           retention-days: 14
           if-no-files-found: error

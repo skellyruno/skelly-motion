@@ -22,8 +22,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p bundle/wheels bundle/model
-          python -m pip download --only-binary=:all: -d bundle/wheels 'faster-whisper==1.2.1'
-          python -m pip install --no-index --find-links bundle/wheels 'faster-whisper==1.2.1'
+          python -m pip download --only-binary=:all: -d bundle/wheels 'faster-whisper==1.2.1' 'av==15.1.0' 'huggingface-hub<1'
+          python -m pip install --no-index --find-links bundle/wheels 'faster-whisper==1.2.1' 'av==15.1.0' 'huggingface-hub<1'
           python - <<'PY'
           from huggingface_hub import HfApi,snapshot_download
           from pathlib import Path

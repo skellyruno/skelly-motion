@@ -36,6 +36,7 @@ import studio_post as posts_lib
 import studio_viz as viz_lib
 import studio_proof as proof
 import studio_edit as edit
+import studio_demo_guard as demo_guard
 import studio_beat as beat
 import studio_mv as mv_lib
 import studio_mv_direction as mv_direction
@@ -5141,6 +5142,8 @@ def run_autoedit(project_id: str, job_id: str, opts: dict, settings: dict) -> No
             jobs[job_id].update(stage="autoedit_plan", progress=2)
         segments = (edit.plan_keep_segments(words, duration, opts["min_gap"])
                     if opts["trim_silence"] and words else [(0.0, duration)])
+        if opts["trim_silence"] and words:
+            segments = demo_guard.protect_mixed_audio(source, segments, duration)
         filler_cuts = sa.filler_ranges(words, opts["fillers"])
         if filler_cuts:
             segments = sa.subtract_ranges(segments, filler_cuts) or segments

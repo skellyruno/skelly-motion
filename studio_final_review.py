@@ -64,11 +64,27 @@ def compare_samples(reference,output,intervals):
     return {'layers':rows,'samples':sum(r['samples'] for r in rows),'scope':'Source-relative advisory differences on isolated adaptive intervals; darkness/clipping may be intentional. Not a performer or artistic-quality score.'}
 
 
-def review_movie(path,frames,scratch,run,cancel=lambda:None,*,reference=None,intervals=()):
+def chapter_review(data,rows,frames):
+    """Advisory evidence of the actual delivered picture in each acoustic chapter."""
+    t=np.arange(len(data),dtype=np.float64)*30/FPS;out=[]
+    for r in rows:
+        a,b=r['start'],r['end']
+        if not 0<=a<b<=frames:raise ValueError('Invalid chapter review clock')
+        selected=data[(t>=a)&(t<b)]
+        if not len(selected):continue
+        lum=selected.astype(np.float32)@np.array([.2126,.7152,.0722],np.float32)/255
+        motion=float(np.abs(np.diff(selected.astype(np.float32)/255,axis=0)).mean()) if len(selected)>1 else 0.
+        out.append({**r,'samples':len(selected),'median_luma':round(float(np.median(lum)),4),'picture_change':round(motion,4),
+                    'dark_samples':int((np.percentile(selected.max(axis=-1),95,axis=(1,2))<12).sum())})
+    return {'chapters':out,'samples':sum(r['samples'] for r in out),'scope':'Decoded full-composite chapter observations; not aesthetic approval or lyric meaning.'}
+
+
+def review_movie(path,frames,scratch,run,cancel=lambda:None,*,reference=None,intervals=(),chapters=()):
     """Inspect actual final encoded pixels on a bounded full-film sampling clock."""
     if type(frames) is not int or not 1<=frames<=54000:raise ValueError('Invalid final review clock')
     before=stamp(path);data=decode_samples(path,frames,scratch,run,cancel)
     report=picture_metrics(data,FPS,duration=frames/30)
+    if chapters:report['film_arc']=chapter_review(data,chapters,frames)
     if reference is not None and intervals:
         source=decode_samples(reference,frames,scratch,run,cancel)
         if source.shape==data.shape:report['source_relative']=compare_samples(source,data,intervals)

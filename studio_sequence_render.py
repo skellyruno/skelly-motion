@@ -190,7 +190,7 @@ def render(state,assets,target,*,width=1280,height=720,cancel=lambda:None,progre
         if any(x['kind']=='editorial' and x.get('adaptive_finish') for x in state['layers']):
             from studio_final_review import review_movie,editorial_summary,isolated_ranges
             ranges=[] if caption_ass or scene_impact else isolated_ranges(state)
-            final_picture_review=review_movie(delivery,total,tmp/'review.rgb',run,cancel,reference=base,intervals=ranges)
+            final_picture_review=review_movie(delivery,total,tmp/'review.rgb',run,cancel,reference=base,intervals=ranges,chapters=editorial_models.music.arc_rows if editorial_models.music.arc_rows and editorial_models.music.arc_rows[-1]['end']==total else ())
             final_picture_review['editorial']=editorial_summary(editorial_layers)
         cancel();seq.validate(state,assets);publish_staged(delivery,target);progress(100)
         return {"encoder":selected,"fallback":fallback,"gpu_scope":"No picture re-encode" if copy_picture else "Final H.264 encoding only","review":review,"headroom":headroom,"base_reused":reusable is not None,"tracking":tracking,"participants":participants,"editorial":editorial_layers,**({"scene_impact":impact_report} if impact_report is not None else {}),**({"final_picture_review":final_picture_review} if final_picture_review is not None else {}),**({"analog_ritual":analog_report} if analog_report else {})}

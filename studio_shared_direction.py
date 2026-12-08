@@ -89,7 +89,7 @@ def decode(path,at,n,cancel):
 
 class MusicClock:
     """Export-local full soundtrack cache, falling back to bounded shot analysis."""
-    def __init__(self):self.key=None;self.controls=None;self.evidence=None;self.stems=[];self.stem_evidence={'status':'mixed audio only','roles':[]}
+    def __init__(self):self.key=None;self.controls=None;self.evidence=None;self.stems=[];self.arc_key=None;self.arc_rows=[];self.arc_cues=[];self.stem_evidence={'status':'mixed audio only','roles':[]}
     def shot(self,path,at,n,boundaries,cancel,*,global_boundaries=(),impact_ticks=()):
         from studio_media_probe import stamp
         from studio_sequence_quality import probe
@@ -112,12 +112,19 @@ class MusicClock:
         result=overlay(result,at,self.stems);evidence['stems']=self.stem_evidence
         if evidence['scope']=='full soundtrack':
             from studio_choreography import cue_events
-            global_controls=overlay(self.controls,0,self.stems)
-            for tick in set(global_boundaries)|set(impact_ticks):
-                if 0<=tick<len(global_controls):
-                    k=min(12,len(global_controls)-tick);global_controls[tick:tick+k,6]=np.maximum(global_controls[tick:tick+k,6],np.exp(-np.arange(k)/4))
-            cues=cue_events(global_controls,priority=impact_ticks)
-            evidence['choreography_cues']=[[tick-at,j] for j,tick in enumerate(cues) if at<=tick<at+n]
+            from studio_film_arc import chapters
+            # Cache once per export-local soundtrack, aligned stem arrays and
+            # exact phrase/impact clock; shot-local history never enters it.
+            arc_key=(key,tuple((role,start,id(env)) for role,start,env in self.stems),tuple(global_boundaries),tuple(impact_ticks))
+            if arc_key!=self.arc_key:
+                global_controls=overlay(self.controls,0,self.stems)
+                for tick in set(global_boundaries)|set(impact_ticks):
+                    if 0<=tick<len(global_controls):
+                        k=min(12,len(global_controls)-tick);global_controls[tick:tick+k,6]=np.maximum(global_controls[tick:tick+k,6],np.exp(-np.arange(k)/4))
+                self.arc_cues=cue_events(global_controls,priority=impact_ticks)
+                self.arc_rows=chapters(global_controls);self.arc_key=arc_key
+            evidence['choreography_cues']=[[tick-at,j] for j,tick in enumerate(self.arc_cues) if at<=tick<at+n]
+            evidence['film_arc']={'at':at,'chapters':[r for r in self.arc_rows if r['start']<at+n and r['end']>at]}
         cancel()
         if stamp(path)!=key[1]:raise ValueError('Music clock source changed')
         return result,evidence

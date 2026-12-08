@@ -30,8 +30,10 @@ LOOKS=np.array([
 class Stage:
     def __init__(self,mode,w,h):
         self.mode=mode;self.w=w;self.h=h;self.counts={k:0 for k in KEYS}
-        self.x,self.y=np.meshgrid(np.linspace(0,1,w,dtype=np.float32),np.linspace(0,1,h,dtype=np.float32))
+        self.sw=min(w,480);self.sh=max(2,round(h*self.sw/w));self.x,self.y=np.meshgrid(np.linspace(0,1,self.sw,dtype=np.float32),np.linspace(0,1,self.sh,dtype=np.float32))
         self.pose=None;self.weights=None;self.visibility_lifts=0;self.amount=None;self.scale_sum=0.;self.frames=0
+        from studio_spatial_environment import Environment
+        self.environment=Environment(w,h);self.story=[];self.story_at=0;self.roles={};self.environment_frames=0
 
     def apply(self,frame,matte,depth,controls,i,strength,budget,palette,*,ordinal=None,cut=False):
         beat,bass,mid,high,energy,change,phrase=map(float,controls)
@@ -40,6 +42,9 @@ class Stage:
         amount=float(np.clip(strength*(.65+.35*budget),0,1))
         self.amount=amount if self.amount is None or cut else .88*self.amount+.12*amount
         amount=self.amount
+        from studio_film_arc import at_tick
+        chapter,arc=at_tick(self.story,self.story_at+i)
+        if chapter is not None:self.roles[chapter['role']]=self.roles.get(chapter['role'],0)+1
         if amount<.025:return frame,matte,depth
         if self.mode=='all_fusion':
             scores=np.array([mid+phrase,1-energy+change,bass+high,beat+bass,change+phrase,.65+.40*energy],np.float32)
@@ -56,6 +61,9 @@ class Stage:
         # the entire canvas on individual beat pulses.
         props=np.asarray([[s,x,y,*c,b] for s,x,y,c,b in STAGES.values()],np.float32)
         target=weights@props;target[0]+=min(.055,bass*.055)
+        if chapter is not None:
+            # A gradual chapter-level reveal, not a new hard crop on every beat.
+            target[0]-=.075*arc;target[1]=.5+(target[1]-.5)*(.65+.35*arc)
         if self.pose is None or cut:self.pose=target.copy()
         else:self.pose=.88*self.pose+.12*target
         scale,xpos,ypos,blue,green,red,opacity=map(float,self.pose)
@@ -78,9 +86,12 @@ class Stage:
         # An optical surround is constructed from the recorded image, not a
         # stock backdrop. Reuse source pixels in mirrored/reflected panels.
         small=cv.resize(source,(max(2,w//8),max(2,h//8)),interpolation=cv.INTER_AREA)
-        blur=cv.resize(cv.GaussianBlur(small,(0,0),1.5),(w,h),interpolation=cv.INTER_LINEAR)
+        blur=cv.resize(cv.GaussianBlur(small,(0,0),1.5),(self.sw,self.sh),interpolation=cv.INTER_LINEAR)
         gray=cv.transform(blur,np.array([[.0722,.7152,.2126]],np.float32))
-        mirror=cv.flip(source,1);env=np.zeros_like(source)
+        # Surround optics have no native-resolution detail requirement; keep
+        # the primary picture, alpha and depth at delivery resolution.
+        optical=cv.resize(source,(self.sw,self.sh),interpolation=cv.INTER_AREA)
+        mirror=cv.flip(optical,1);env=np.zeros_like(optical)
         for j,m in enumerate(KEYS):
             weight=float(weights[j]);self.counts[m]+=int(weight>.20)
             if weight<.001:continue
@@ -110,6 +121,20 @@ class Stage:
                 rim=np.exp(-((self.x-.12)/.16)**2)
                 layer=blur*.24+np.array([.05,.68,.12],np.float32)*beam[...,None]*.43+np.array([.47,.06,.28],np.float32)*rim[...,None]*.12
             env+=layer*weight
+        env=cv.resize(env,(w,h),interpolation=cv.INTER_LINEAR)
+        if chapter is not None:
+            tick=self.story_at+i;phase=tick/210.
+            u=min(1.,(tick-chapter['start'])/24.);u=u*u*(3-2*u)
+            motif=(1-u)*chapter.get('previous_motif',chapter['motif'])+u*chapter['motif']
+            spatial,opacity_map=self.environment.render(source,weights,tint,phase,motif,arc*amount,bass)
+            env=env+(spatial-env)*opacity_map[...,None]
+            # Full-bleed directions get an actual background transformation;
+            # retain the confirmed subject and gate far depth where available.
+            if valid:
+                bg=(1-a)*opacity_map*.70
+                if depth is not None:bg*=.50+.50*np.clip(1-depth,0,1)
+                source=source+(spatial-source)*bg[...,None]
+            self.environment_frames+=1
         # Preserve the complete source picture inside the primary composition.
         # One affine mapping for RGB/matte/depth. The optical surround is a
         # constructed far plane, not additional measured scene depth.

@@ -31,20 +31,23 @@ def speech(spans, tag="talk"):
     return words
 
 
-def make_video(path, seconds=26):
+def make_video(path, seconds=26, quiet=()):
+    audio = f"sine=frequency=300:duration={seconds},volume=-20dB"
+    for a, b in quiet:
+        audio += f",volume=0:enable='between(t,{a},{b})'"
     ffmpeg("-f", "lavfi", "-i", f"color=c=0x203040:s=1280x720:r=15:d={seconds}",
            "-f", "lavfi", "-i", f"color=c=white:s=90x90:r=15:d={seconds}",
-           "-f", "lavfi", "-i", f"sine=frequency=300:duration={seconds},volume=-20dB",
+           "-f", "lavfi", "-i", audio,
            "-filter_complex", "[0:v][1:v]overlay=x='900+mod(t*5,60)':y=300[v]", "-map", "[v]", "-map", "2:a",
            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(path))
 
 
-def setup(tmp_path, monkeypatch, words, seconds=26):
+def setup(tmp_path, monkeypatch, words, seconds=26, quiet=()):
     monkeypatch.setattr(server, "DATA", tmp_path)
     server.jobs.clear()
     p = tmp_path / PID
     p.mkdir()
-    make_video(p / "source.mp4", seconds)
+    make_video(p / "source.mp4", seconds, quiet)
     server.save_project(p, {"id": PID, "kind": "clip_source", "title": "Plugin walkthrough", "audio_file": "source.mp4",
                             "source_file": "source.mp4", "duration": float(seconds), "status": "transcribing",
                             "draft_lyrics": "", "original_words": [], "lines": [], "settings": {}, "save_state": "saved",
@@ -78,7 +81,7 @@ def run_edit(opts):
 @needs_ffmpeg
 def test_auto_edit_produces_a_complete_youtube_package(tmp_path, monkeypatch):
     words = speech([(0.5, 8.0), (16.0, 24.0)])  # 8 s of dead air in the middle
-    p = setup(tmp_path, monkeypatch, words)
+    p = setup(tmp_path, monkeypatch, words, quiet=[(8, 16)])
     add_brand()
     server.analyze_clip_source(PID)
     assert server.read_project(PID)["status"] == "ready"
@@ -357,7 +360,7 @@ def _silent_as_music(tmp_path):
 def test_auto_edit_places_clips_music_sfx_and_animations_without_being_told_where(tmp_path, monkeypatch):
     rows = [("Welcome to this quick tour of the plugin.", 0.5, 4.5), ("Remember to always check the input level first.", 5.0, 9.5),
             ("Now open the main window and look around.", 10.0, 14.0), ("Here is a pro tip that saves a lot of time.", 20.0, 24.5)]
-    p = setup(tmp_path, monkeypatch, sentence_words(rows), 26)
+    p = setup(tmp_path, monkeypatch, sentence_words(rows), 26, quiet=[(14, 20)])
     add_brand()
     music, intro, outro = tmp_path / "m.wav", tmp_path / "i.mp4", tmp_path / "o.mp4"
     ffmpeg("-f", "lavfi", "-i", "sine=frequency=220:duration=5", str(music))

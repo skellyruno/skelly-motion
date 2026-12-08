@@ -5166,8 +5166,14 @@ def run_autoedit(project_id: str, job_id: str, opts: dict, settings: dict) -> No
         out_words = edit.remap_words(words, segments)
         main_len = edit.kept_duration(segments)
         title = opts["title"] or data.get("title") or "My video"
-        transcript = " ".join(w["text"] for w in words)
-        sentences = clips.split_sentences(out_words)
+        cues = edit.cues_from_words(out_words)
+        withheld_cues = 0
+        editorial_words = out_words
+        if opts.get("caption_confidence_gate"):
+            cues, withheld_cues = context_plan_lib.review_cues(cues, out_words)
+            editorial_words = context_plan_lib.words_in_cues(out_words, cues)
+        transcript = " ".join(w["text"] for w in (editorial_words if opts.get("caption_confidence_gate") else words))
+        sentences = clips.split_sentences(editorial_words)
         chapters = edit.plan_chapters(sentences, main_len)
 
         # The director: clips, music, animations and sound effects, chosen from what is said and where cuts fall.
@@ -5191,12 +5197,8 @@ def run_autoedit(project_id: str, job_id: str, opts: dict, settings: dict) -> No
         broll_plan = []
         if opts["broll"]:
             library = broll_library()
-            broll_plan = broll_lib.plan_broll(out_words, library, main_len) if library else []
+            broll_plan = broll_lib.plan_broll(editorial_words, library, main_len) if library else []
 
-        cues = edit.cues_from_words(out_words)
-        withheld_cues = 0
-        if opts.get("caption_confidence_gate"):
-            cues, withheld_cues = context_plan_lib.review_cues(cues, out_words)
         published = edit.shift_cues(cues, lead)  # captions for the finished file include the intro
         perf.atomic_write_json(p / "captions.json", published, ensure_ascii=False)
         (p / "captions.srt").write_text(edit.to_srt(published), encoding="utf-8")

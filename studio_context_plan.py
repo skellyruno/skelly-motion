@@ -88,3 +88,28 @@ def review_cues(cues, words, threshold=.75):
         return result,withheld
     except (TypeError,ValueError,KeyError,OverflowError):
         return [],len(cues)
+
+
+def words_in_cues(words, cues):
+    """Return original timed words from accepted cues, in source order.
+
+    Keep the same accepted text out of downstream chapters, callouts, B-roll
+    and metadata when recognition is uncertain. A missing cue trusts nothing.
+    """
+    try:
+        spans = sorted((float(c['start']), float(c['end'])) for c in cues)
+        if any(not (math.isfinite(a) and math.isfinite(b) and 0 <= a < b) for a, b in spans):
+            return []
+        result = []
+        i = 0
+        for w in sorted(words, key=lambda w: float(w['start'])):
+            a, b = float(w['start']), float(w['end'])
+            if not (math.isfinite(a) and math.isfinite(b) and 0 <= a < b):
+                continue
+            while i < len(spans) and spans[i][1] < a + .0005:
+                i += 1
+            if i < len(spans) and spans[i][0] <= a + .0005 and b <= spans[i][1] + .0005:
+                result.append(w)
+        return result
+    except (ValueError, TypeError, KeyError, OverflowError):
+        return []

@@ -1,0 +1,85 @@
+name: Recover pinned offline speech and stem models
+on:
+  push:
+    branches: [staging/cinematic-scene-tracks-r12-20261202]
+    paths:
+      - '.github/workflows/motion-audio-model-recovery.yml'
+      - 'tools/recover_audio_models.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: motion-audio-model-recovery-${{ github.ref }}-${{ github.event_name == 'push' && 'push' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+jobs:
+  recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kind: whisper
+            python: '3.13'
+          - kind: demucs
+            python: '3.11'
+    env:
+      OMP_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '1'
+      HF_HUB_DISABLE_XET: '1'
+      PYTHONPATH: .
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: sudo apt-get update -q && sudo apt-get install -y ffmpeg espeak
+      - uses: actions/cache@v4
+        with:
+          path: audio-model-packs/${{ matrix.kind }}
+          key: skelly-audio-model-pack-r80-${{ matrix.kind }}-sha256-v1
+      - name: Recover offline Whisper runtime
+        if: matrix.kind == 'whisper'
+        run: |
+          python -m pip download --only-binary=:all: --dest wheelhouse 'faster-whisper==1.2.1' 'numpy==2.2.6'
+          (cd wheelhouse && sha256sum *.whl > SHA256SUMS && sha256sum -c SHA256SUMS)
+          python -m pip install --no-index --find-links wheelhouse 'faster-whisper==1.2.1' 'numpy==2.2.6'
+      - uses: actions/upload-artifact@v6
+        if: matrix.kind == 'whisper'
+        with:
+          name: whisper-cp313-linux-offline-runtime
+          path: wheelhouse/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 30
+      - name: Retrieve and verify pinned weights
+        run: python tools/recover_audio_models.py provision ${{ matrix.kind }} audio-model-packs/${{ matrix.kind }}
+      - name: Preserve verified weights before inference
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.kind }}-trained-model-pack
+          path: audio-model-packs/${{ matrix.kind }}/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 30
+      - name: Configure isolated CPU separation runtime
+        if: matrix.kind == 'demucs'
+        run: |
+          python -m pip install 'torch==2.5.1' 'torchaudio==2.5.1' --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install 'demucs==4.0.1' 'numpy==1.26.4'
+      - name: Run actual trained-model inference on public fixture
+        env:
+          HF_HUB_OFFLINE: '1'
+          TRANSFORMERS_OFFLINE: '1'
+        run: python tools/recover_audio_models.py proof ${{ matrix.kind }} audio-model-packs/${{ matrix.kind }} model-proof
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: ${{ matrix.kind }}-trained-inference-proof
+          path: |
+            model-proof/proof.json
+            model-proof/separation.log
+          if-no-files-found: warn
+          retention-days: 30

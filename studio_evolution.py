@@ -371,7 +371,7 @@ class Direction:
                     if side!='behind' or polish.behind_possible(a,depth):
                         self.emblem_frames+=1;self.behind_emblem_frames+=int(side=='behind')
         impact_active=self.scene_words is not None and any(x['start']<=i<x['end'] for x in self.scene_words.events)
-        if impact_active:out=self.scene_words.apply(out,a if good else None,depth,i)
+        if impact_active:out=self.scene_words.apply(out,a if good else None,depth,i,subject_expected=self.cfg['subject'])
         if self.deferred_title is not None and not impact_active:
             heading,sub,opacity=self.deferred_title;key=(heading,sub)
             if key not in self.graphic_cache:self.graphic_cache[key]=polish.graphic_plate(w,h,heading,sub,palette)

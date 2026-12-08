@@ -50,18 +50,24 @@ def glyph(text,w,h):
 
 class SceneWords:
     def __init__(self,events,w,h,mode):
-        self.events=events;self.w=w;self.h=h;self.mode=mode;self.cache={};self.positions={};self.visible=set();self.occluded=0;self.depth_qualified=0;self.frames=0;self.visibility=[];self.repositions={}
+        self.events=events;self.w=w;self.h=h;self.mode=mode;self.cache={};self.positions={};self.visible=set();self.occluded=0;self.depth_qualified=0;self.frames=0;self.visibility=[];self.repositions={};self.unqualified_subject_frames=0
 
-    def apply(self,frame,matte,depth,i):
+    def apply(self,frame,matte,depth,i,*,subject_expected=False):
         event=next((x for x in self.events if x['start']<=i<x['end']),None)
         if event is None:return frame
         start=event['start'];age=i-start;length=event['end']-start
         h,w=self.h,self.w
+        # Missing foreground evidence must not silently turn a behind-person
+        # word into a full-screen overlay on the performer. Keep its clock.
+        valid=matte is not None and matte.shape==(h,w) and .003<float((matte>.5).mean())<.68
+        if subject_expected and not valid:
+            self.unqualified_subject_frames+=1;self.visibility.append(0.)
+            return frame
         if start not in self.cache:self.cache[start]=glyph(event['text'],w,h)
         mask=self.cache[start];gh,gw=mask.shape
         # Use the same combined visibility mask for placement and compositing.
         cover=np.ones((h,w),np.float32);qualified=False
-        if matte is not None and matte.shape==cover.shape and .003<float((matte>.5).mean())<.68:
+        if valid:
             from studio_scene_polish import behind_possible
             cover=1-np.clip(matte,0,1)
             if behind_possible(matte,depth):
@@ -131,4 +137,4 @@ class SceneWords:
         out=out+(ink-out)*alpha[...,None]
         return out
 
-    def report(self):return {'planned':len(self.events),'visible_events':len(self.visible),'visible_frames':self.frames,'matte_occluded_frames':self.occluded,'depth_qualified_frames':self.depth_qualified,'minimum_visible_fraction':round(min(self.visibility),4) if self.visibility else None,'readability_repositions':sum(self.repositions.values()),'scope':'Animated perspective glyph planes, image-space bevel lighting and relative-depth/matte occlusion; not metric 3D'}
+    def report(self):return {'planned':len(self.events),'visible_events':len(self.visible),'visible_frames':self.frames,'matte_occluded_frames':self.occluded,'depth_qualified_frames':self.depth_qualified,'minimum_visible_fraction':round(min(self.visibility),4) if self.visibility else None,'readability_repositions':sum(self.repositions.values()),'unqualified_subject_frames':self.unqualified_subject_frames,'scope':'Animated perspective glyph planes, image-space bevel lighting and relative-depth/matte occlusion; not metric 3D'}

@@ -8,6 +8,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: motion-audio-model-recovery-${{ github.ref }}-${{ github.event_name == 'push' && 'push' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'push' }}
@@ -40,11 +41,31 @@ jobs:
         with:
           path: audio-model-packs/${{ matrix.kind }}
           key: skelly-audio-model-pack-r80-${{ matrix.kind }}-sha256-v1
+      - name: Reuse recovered model pack
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: ${{ matrix.kind }}-trained-model-pack
+          path: audio-model-packs/${{ matrix.kind }}
+          github-token: ${{ github.token }}
+          run-id: 47956229955
+      - name: Reuse recovered Whisper wheel pack
+        if: matrix.kind == 'whisper'
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: whisper-cp313-linux-offline-runtime
+          path: wheelhouse
+          github-token: ${{ github.token }}
+          run-id: 47956229955
       - name: Recover offline Whisper runtime
         if: matrix.kind == 'whisper'
         run: |
-          python -m pip download --only-binary=:all: --dest wheelhouse 'faster-whisper==1.2.1' 'numpy==2.2.6'
-          (cd wheelhouse && sha256sum *.whl > SHA256SUMS && sha256sum -c SHA256SUMS)
+          if [ ! -f wheelhouse/SHA256SUMS ]; then
+            python -m pip download --only-binary=:all: --dest wheelhouse 'faster-whisper==1.2.1' 'numpy==2.2.6'
+            (cd wheelhouse && sha256sum *.whl > SHA256SUMS)
+          fi
+          (cd wheelhouse && sha256sum -c SHA256SUMS)
           python -m pip install --no-index --find-links wheelhouse 'faster-whisper==1.2.1' 'numpy==2.2.6'
       - uses: actions/upload-artifact@v6
         if: matrix.kind == 'whisper'
@@ -73,7 +94,7 @@ jobs:
         env:
           HF_HUB_OFFLINE: '1'
           TRANSFORMERS_OFFLINE: '1'
-        run: python tools/recover_audio_models.py proof ${{ matrix.kind }} audio-model-packs/${{ matrix.kind }} model-proof
+        run: python tools/recover_audio_models.py proof ${{ matrix.kind }} audio-model-packs/${{ matrix.kind }} --out model-proof
       - uses: actions/upload-artifact@v6
         if: always()
         with:

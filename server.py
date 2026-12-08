@@ -4766,7 +4766,11 @@ def recognize_creator_recording(path,duration,check_cancel,*,local_only=False):
         raise
     finally:model_request.profile=prior
     check_cancel()
-    segs,_=model.transcribe(str(path),word_timestamps=True,beam_size=3,best_of=1,temperature=0,vad_filter=False,condition_on_previous_text=False)
+    if local_only:
+        from studio_asr_pcm import decode
+        source=decode(path,duration,check_cancel)
+    else:source=str(path)
+    segs,_=model.transcribe(source,word_timestamps=True,beam_size=3,best_of=1,temperature=0,vad_filter=False,condition_on_previous_text=False)
     rows=[]
     for seg in segs:
         check_cancel();words=[]

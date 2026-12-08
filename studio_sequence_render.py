@@ -139,14 +139,21 @@ def render(state,assets,target,*,width=1280,height=720,cancel=lambda:None,progre
                     editorial_models.music.stems=tracks;editorial_models.music.stem_evidence=evidence
             if scene_impact:
                 from studio_scene_words import select,recognized_words
-                source='supplied timings'
+                source='supplied timings';agreement=None
                 if not timed_words:
                     if recognize_words is None:raise ValueError('Install local speech recognition or supply timed words')
                     if total>18000:raise ValueError('Automatic word recognition is limited to 600 seconds')
-                    timed_words=recognized_words(recognize_words(separated_voice or mixed,total/30,cancel),total/30);source='local recognition, confidence >= 0.65'
+                    if separated_voice is not None:
+                        from studio_scene_words import corroborate_words
+                        vocal=recognize_words(separated_voice,total/30,cancel);cancel()
+                        mixture=recognize_words(mixed,total/30,cancel);cancel()
+                        timed_words,agreement=corroborate_words(vocal,mixture,total/30)
+                        source='local recognition, separated vocal and mix agreement'
+                    else:
+                        timed_words=recognized_words(recognize_words(mixed,total/30,cancel),total/30);source='local recognition, confidence >= 0.65'
                 controls=editorial_models.music.shot(mixed,0,total,(),cancel)[0] if total<=18000 else None
                 editorial_models.impact,excluded=select(timed_words,total,state['layers'],controls)
-                impact_report={'source':source,'recognized_words':len(timed_words),'events':editorial_models.impact,'excluded_ticks':excluded,'words':timed_words}
+                impact_report={'source':source,'recognized_words':len(timed_words),'events':editorial_models.impact,'excluded_ticks':excluded,'words':timed_words,**({'agreement':agreement} if agreement is not None else {})}
             boundaries=phrase_points(timed_words,total)
             plans=plan_accents(mixed,[x for _,x,_ in pending],boundaries,cancel)
             # Reuse the exact mix, rather than remixing after picture analysis.

@@ -71,7 +71,8 @@ def proof(folder,kind,out):
         import wave
         with wave.open(str(speech),'rb') as f:duration=f.getnframes()/f.getframerate()
         model=WhisperModel(str(folder),device='cpu',compute_type='int8',cpu_threads=2,num_workers=1,local_files_only=True)
-        segments,_=model.transcribe(str(speech),language='en',word_timestamps=True,beam_size=3,best_of=1,temperature=0,vad_filter=False,condition_on_previous_text=False)
+        from studio_asr_pcm import decode
+        segments,_=model.transcribe(decode(speech,duration),language='en',word_timestamps=True,beam_size=3,best_of=1,temperature=0,vad_filter=False,condition_on_previous_text=False)
         rows=measured([{'words':[{'text':w.word.strip(),'start':float(w.start),'end':float(w.end),'probability':float(w.probability)} for w in s.words or []]} for s in segments],duration+.05)
         words=[w for r in rows for w in r['words']];heard={''.join(c for c in w['text'].lower() if c.isalpha()) for w in words if w['probability']>=.35}
         if len(words)<4 or len(heard&{'sound','night','silver','mask'})<2:raise RuntimeError('Trained Whisper failed controlled speech recognition gate')

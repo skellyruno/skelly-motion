@@ -151,6 +151,7 @@ on:
       - 'tests/test_optical_budget_r79.py'
       - 'tests/test_audio_recovery_r80.py'
       - 'tools/recover_audio_models.py'
+      - 'studio_asr_pcm.py'
       - 'studio_mv_edge_matte.py'
       - 'studio_music_shot_clock.py'
       - 'tests/test_sequence_sustained_r31.py'

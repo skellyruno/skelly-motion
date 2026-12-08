@@ -33,6 +33,31 @@ def recognized_words(rows,duration):
     return [w for w in words if w.get('probability',0)>=.65]
 
 
+def corroborate_words(vocal_rows,mix_rows,duration):
+    """Conservative visual-word agreement, not a verified lyric transcript.
+
+    Same-model passes on separated vocal and mixture share biases. Require
+    matching normalized words, high confidence and close measured onsets;
+    preserve the vocal timestamp rather than averaging or moving it.
+    """
+    from studio_voice_alignment import normalized
+    vocal=recognized_words(vocal_rows,duration);mix=recognized_words(mix_rows,duration)
+    accepted=[];cursor=0
+    for word in vocal:
+        token=normalized(word['text'])
+        if not token:continue
+        while cursor<len(mix) and mix[cursor]['start']<word['start']-.25:cursor+=1
+        candidates=[]
+        for j in range(cursor,len(mix)):
+            other=mix[j]
+            if other['start']>word['start']+.25:break
+            if normalized(other['text'])==token and min(word['end'],other['end'])>max(word['start'],other['start']):
+                candidates.append((abs(other['start']-word['start']),j))
+        if candidates:
+            _,j=min(candidates);accepted.append(dict(word));cursor=j+1
+    return accepted,{'vocal_confident':len(vocal),'mix_confident':len(mix),'corroborated':len(accepted),'onset_tolerance_seconds':.25,'scope':'Same-model agreement; not human-verified lyrics'}
+
+
 def glyph(text,w,h):
     size=max(10,round(h*.24));maxw=round(w*.82)
     while True:
@@ -50,7 +75,7 @@ def glyph(text,w,h):
 
 class SceneWords:
     def __init__(self,events,w,h,mode):
-        self.events=events;self.w=w;self.h=h;self.mode=mode;self.cache={};self.positions={};self.visible=set();self.occluded=0;self.depth_qualified=0;self.frames=0;self.visibility=[];self.repositions={};self.unqualified_subject_frames=0
+        self.events=events;self.w=w;self.h=h;self.mode=mode;self.cache={};self.positions={};self.visible=set();self.occluded=0;self.depth_qualified=0;self.frames=0;self.visibility=[];self.repositions={};self.unqualified_subject_frames=0;self.glyph_scales={}
 
     def apply(self,frame,matte,depth,i,*,subject_expected=False):
         event=next((x for x in self.events if x['start']<=i<x['end']),None)
@@ -79,15 +104,30 @@ class SceneWords:
             preferred=.27 if self.mode not in ('kinetic_underground','nocturnal_ritual') else .71
             occupied=1-cover
             choices=[]
-            for y in (preferred,1-preferred,.50,.17,.83):
-                for x in (.50,.35,.65,.20,.80):
-                    cx=float(np.clip(x*w,gw*.57,w-gw*.57));cy=float(np.clip(y*h,gh*.59,h-gh*.59))
-                    px,py=round(cx-gw/2),round(cy-gh/2);crop=occupied[py:py+gh,px:px+gw]
-                    if crop.shape!=mask.shape:continue
-                    overlap=float((crop*mask).sum()/max(1.,mask.sum()))
-                    score=abs(overlap-.08)+max(0.,overlap-.20)*6+abs(x-.5)*.13+abs(y-preferred)*.12
-                    choices.append((score,cx,cy))
-            self.positions[start]=min(choices)[1:] if choices else (w*.5,preferred*h)
+            # Long words need room to breathe. Prefer the original scale, but
+            # permit smaller legible lettering if the full-width glyph would
+            # lose its center behind the performer. No foreground overlay.
+            scales=(1.,.82,.66,.52) if len(event['text'])>=8 and valid else (1.,)
+            for factor in scales:
+                resized=mask if factor==1. else cv.resize(mask,(max(2,round(gw*factor)),max(2,round(gh*factor))),interpolation=cv.INTER_AREA)
+                rh,rw=resized.shape
+                if factor<1. and rh<h*.085:continue
+                mass=max(1.,float(resized.sum()))
+                for y in (preferred,1-preferred,.50,.17,.83):
+                    for x in (.50,.35,.65,.20,.80):
+                        cx=float(np.clip(x*w,rw*.57,w-rw*.57));cy=float(np.clip(y*h,rh*.59,h-rh*.59))
+                        px,py=round(cx-rw/2),round(cy-rh/2);crop=occupied[py:py+rh,px:px+rw]
+                        if crop.shape!=resized.shape:continue
+                        overlap=float((crop*resized).sum()/mass)
+                        score=abs(overlap-.08)+max(0.,overlap-.16)*6+abs(x-.5)*.13+abs(y-preferred)*.12+.24*(1-factor)
+                        choices.append((score,-factor,cx,cy))
+            if choices:
+                _,neg,cx,cy=min(choices);factor=-neg
+                self.positions[start]=(cx,cy);self.glyph_scales[start]=factor
+                if factor<1.:
+                    self.cache[start]=cv.resize(mask,(max(2,round(gw*factor)),max(2,round(gh*factor))),interpolation=cv.INTER_AREA)
+                    mask=self.cache[start];gh,gw=mask.shape
+            else:self.positions[start]=(w*.5,preferred*h);self.glyph_scales[start]=1.
         cx,cy=self.positions[start]
         t=min(1.,age/7);settle=1-(1-t)**3;scale=.72+.28*settle if self.mode=='cinematic_surrealism' else 1.12-.12*settle
         skew=(1-settle)*(.15 if self.mode in ('liquid_chrome','kinetic_underground') else -.10)
@@ -137,4 +177,4 @@ class SceneWords:
         out=out+(ink-out)*alpha[...,None]
         return out
 
-    def report(self):return {'planned':len(self.events),'visible_events':len(self.visible),'visible_frames':self.frames,'matte_occluded_frames':self.occluded,'depth_qualified_frames':self.depth_qualified,'minimum_visible_fraction':round(min(self.visibility),4) if self.visibility else None,'readability_repositions':sum(self.repositions.values()),'unqualified_subject_frames':self.unqualified_subject_frames,'scope':'Animated perspective glyph planes, image-space bevel lighting and relative-depth/matte occlusion; not metric 3D'}
+    def report(self):return {'planned':len(self.events),'visible_events':len(self.visible),'visible_frames':self.frames,'matte_occluded_frames':self.occluded,'depth_qualified_frames':self.depth_qualified,'minimum_visible_fraction':round(min(self.visibility),4) if self.visibility else None,'readability_repositions':sum(self.repositions.values()),'unqualified_subject_frames':self.unqualified_subject_frames,'minimum_glyph_scale':min(self.glyph_scales.values(),default=None),'scope':'Animated perspective glyph planes, image-space bevel lighting and relative-depth/matte occlusion; not metric 3D'}

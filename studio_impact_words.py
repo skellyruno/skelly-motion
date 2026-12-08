@@ -55,15 +55,33 @@ def choose(rows,frames,*,eligible=lambda event:True,salience=lambda event:0.):
         if len(key)<2:continue
         for i in occurrences[key]:add(parsed[i][0],' '.join(key),False,count,True)
     selected=[];cap=min(30,max(1,(frames+89)//90));counts=Counter()
-    # At most half the total budget goes to one repeated motif (minimum two).
-    # Explicit author/brand cues retain their highest priority.
-    for *_,event in sorted(candidates,key=lambda x:x[:-1]):
-        if len(selected)>=cap:break
-        at=event['start'];motif=event.get('motif')
-        if any(abs(at-x['start'])<45 for x in selected):continue
-        if motif and counts[motif]>=max(2,(cap+1)//2):continue
+    ordered=sorted(candidates,key=lambda x:x[:-1]);limit=max(2,(cap+1)//2)
+    def fits(event,others):
+        return all(abs(event['start']-x['start'])>=45 for x in others)
+    def add_event(event):
+        motif=event.get('motif')
+        if len(selected)>=cap or not fits(event,selected) or (motif and counts[motif]>=limit):return False
         selected.append(event)
         if motif:counts[motif]+=1
+        return True
+    # Explicit emphasis is never displaced by automatic repetition. Reserve
+    # two feasible appearances of a hook before spending the rest of the budget.
+    for row in ordered:
+        if row[0]==0:add_event(row[-1])
+    motifs={}
+    for row in ordered:
+        event=row[-1];motif=event.get('motif')
+        if motif:motifs.setdefault(motif,[]).append(event)
+    for motif,group in motifs.items():
+        need=max(0,2-counts[motif])
+        if not need or cap-len(selected)<need:continue
+        free=sorted((x for x in group if fits(x,selected)),key=lambda x:x['start'])
+        if not free:continue
+        # Earliest/latest give the longest eligible reprise, avoiding stutters.
+        pair=[free[0]] if need==1 else [free[0],free[-1]] if free[-1]['start']-free[0]['start']>=45 else []
+        if len(pair)==need:
+            for event in pair:add_event(event)
+    for row in ordered:add_event(row[-1])
     return sorted(selected,key=lambda x:x['start'])
 
 

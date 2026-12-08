@@ -169,7 +169,7 @@ class Direction:
         self.shared_effects=shared.SharedEffects(self.cfg['mode'],w,h,self.cfg['seed']) if self.cfg.get('shared_sync') and self.cfg['mode'] in ACTIVE_MODES else None
         if self.shared_effects is not None:self.shared_effects.subject_expected=self.cfg['subject']
         from studio_scene_words import SceneWords
-        self.scene_words=SceneWords(impact,w,h,self.cfg['mode']) if impact else None
+        self.scene_words=SceneWords(impact,w,h,self.cfg['mode'],staging=self.shared_effects is not None) if impact else None
         self.shared_controls=shared_controls;self.shared_evidence=shared_evidence or {'status':'not requested'}
         if self.shared_effects is not None and 'choreography_cues' in self.shared_evidence:
             self.shared_effects.choreography.cues=dict(self.shared_evidence['choreography_cues'])

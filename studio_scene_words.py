@@ -80,8 +80,8 @@ def glyph(text,w,h):
 
 
 class SceneWords:
-    def __init__(self,events,w,h,mode):
-        self.events=events;self.w=w;self.h=h;self.mode=mode;self.cache={};self.positions={};self.visible=set();self.occluded=0;self.depth_qualified=0;self.frames=0;self.visibility=[];self.repositions={};self.unqualified_subject_frames=0;self.glyph_scales={};self.visible_motifs=set()
+    def __init__(self,events,w,h,mode,*,staging=False):
+        self.events=events;self.w=w;self.h=h;self.mode=mode;self.cache={};self.positions={};self.visible=set();self.occluded=0;self.depth_qualified=0;self.frames=0;self.visibility=[];self.repositions={};self.unqualified_subject_frames=0;self.glyph_scales={};self.visible_motifs=set();self.staging=staging;self.staged_frames=0;self.staged_without_matte=0;self.staged_events=set()
 
     def apply(self,frame,matte,depth,i,*,subject_expected=False):
         event=next((x for x in self.events if x['start']<=i<x['end']),None)
@@ -91,14 +91,26 @@ class SceneWords:
         # Missing foreground evidence must not silently turn a behind-person
         # word into a full-screen overlay on the performer. Keep its clock.
         valid=matte is not None and matte.shape==(h,w) and .003<float((matte>.5).mean())<.68
-        if subject_expected and not valid:
+        from studio_lyric_stage import reserved_event,compose
+        staged=self.staging and reserved_event(event)
+        if subject_expected and not valid and not staged:
             self.unqualified_subject_frames+=1;self.visibility.append(0.)
             return frame
-        if start not in self.cache:self.cache[start]=glyph(event['text'],w,h)
+        if start not in self.cache:
+            mask=glyph(event['text'],w,h)
+            if staged:
+                factor=min(1.,w*.80/mask.shape[1],h*.155/mask.shape[0])
+                if factor<1.:mask=cv.resize(mask,(max(2,round(mask.shape[1]*factor)),max(2,round(mask.shape[0]*factor))),interpolation=cv.INTER_AREA)
+                self.glyph_scales[start]=factor;self.positions[start]=(w*.5,h*.88)
+            self.cache[start]=mask
         mask=self.cache[start];gh,gw=mask.shape
         # Use the same combined visibility mask for placement and compositing.
         cover=np.ones((h,w),np.float32);qualified=False
-        if valid:
+        if staged:
+            frame,cover,_=compose(frame,age,length,self.mode)
+            self.staged_frames+=1;self.staged_events.add(start)
+            if subject_expected and not valid:self.staged_without_matte+=1
+        elif valid:
             from studio_scene_polish import behind_possible
             cover=1-np.clip(matte,0,1)
             if behind_possible(matte,depth):
@@ -145,7 +157,7 @@ class SceneWords:
         # placement. Move only when readability is severely compromised, and
         # only when the actual projected glyph has a substantially better fit.
         initial=float((front*cover).sum()/max(1.,front.sum()))
-        if initial<.40 and self.repositions.get(start,0)<2:
+        if not staged and initial<.40 and self.repositions.get(start,0)<2:
             ys,xs=np.where(front>.001)
             if len(xs):
                 x0,x1,y0,y1=int(xs.min()),int(xs.max())+1,int(ys.min()),int(ys.max())+1
@@ -185,4 +197,4 @@ class SceneWords:
         out=out+(ink-out)*alpha[...,None]
         return out
 
-    def report(self):return {'planned':len(self.events),'visible_events':len(self.visible),'visible_frames':self.frames,'matte_occluded_frames':self.occluded,'depth_qualified_frames':self.depth_qualified,'minimum_visible_fraction':round(min(self.visibility),4) if self.visibility else None,'readability_repositions':sum(self.repositions.values()),'unqualified_subject_frames':self.unqualified_subject_frames,'minimum_glyph_scale':min(self.glyph_scales.values(),default=None),'visible_motifs':sorted(self.visible_motifs),'scope':'Animated perspective glyph planes, image-space bevel lighting and relative-depth/matte occlusion; not metric 3D'}
+    def report(self):return {'planned':len(self.events),'visible_events':len(self.visible),'visible_frames':self.frames,'matte_occluded_frames':self.occluded,'depth_qualified_frames':self.depth_qualified,'minimum_visible_fraction':round(min(self.visibility),4) if self.visibility else None,'readability_repositions':sum(self.repositions.values()),'unqualified_subject_frames':self.unqualified_subject_frames,'minimum_glyph_scale':min(self.glyph_scales.values(),default=None),'visible_motifs':sorted(self.visible_motifs),'staged_events':len(self.staged_events),'staged_frames':self.staged_frames,'staged_without_matte':self.staged_without_matte,'scope':'Animated perspective glyph planes, image-space bevel lighting and relative-depth/matte occlusion; not metric 3D'}

@@ -131,6 +131,8 @@ def prefer_retry(original,candidate):
     before=original.get('scene_words',{}).get('minimum_visible_fraction')
     after=candidate.get('scene_words',{}).get('minimum_visible_fraction')
     if before is not None and (after is None or after<before-.05):return False
+    if not set(original.get('scene_words',{}).get('visible_motifs',())).issubset(candidate.get('scene_words',{}).get('visible_motifs',())):return False
+    if candidate.get('scene_words',{}).get('staged_frames',0)<original.get('scene_words',{}).get('staged_frames',0):return False
     if b.get('matte_discontinuities',0)>a.get('matte_discontinuities',0):return False
     if candidate.get('subject_evidence',{}).get('spatial_discontinuities',0)>original.get('subject_evidence',{}).get('spatial_discontinuities',0):return False
     return (a['frames']==b['frames'] and not candidate['codec_review']['needs_review']

@@ -1,0 +1,21 @@
+# R72 performer-model recovery and cinematic refinement
+
+Baseline R71 b59b2d7: all eight applicable CI workflows passed. GPU work remains deferred. Quick4 archive not recovered. Source reproduction archive 16025437187 marker differs from PR head; all nine modified existing source blobs individually verified against R71.
+
+## Actual pinned model recovery
+Historical tracked-timeline run 46280656411 at 107074eb2887ee8a0f6f4476d0a9609584c2e1d1 failed; its artifact 15318480167 (performer-model-pack) contains four independently verified weights: person detector, body pose estimator, hand pose estimator, PPHumanSeg. The palm detector is missing. Do not treat the partial artifact or failed workflow as full-model certification. Use only the performer-models directory from this artifact, never its older application source. Current studio_performer_models.py checks all sizes and hashes. Pinned original host lookup failed in this environment. Reused already verified depth/object CPU artifacts 15997528424, 15999426015 and runtime 15998302478. No new dependencies, model pins or GPU changes.
+
+Actual segmentation inference on 17 sampled source/reference frames returned finite maps. Visual audit: torso and clothing frequently detected, dark head/arms sometimes missing, tight jewelry shot poorly segmented, one ambiguous low-light frame rejected. Seven real body-pose detection attempts on difficult footage returned no usable anchors. Hand pose weight verified but full hand detector chain unavailable. No independent labeled segmentation accuracy established.
+
+## Implementation
+- Alpha-only trimap path preserves existing alpha projection and trust evidence without unused RGB decontamination. Equal test outputs at 160x90, 720p and 1080p; on a real model-derived 1080p matte five-repeat local median 89.69ms vs 32.38ms, 2.77x isolated operation speedup, max alpha delta 0.0. Not an end-to-end rendering speedup.
+- Focused low-light matte refresh compares original and exposure-assisted actual neural probabilities, blending only uncertain supported pixels when overlap/core gates pass. Never create new foreground from model disagreement. This new consensus branch tested on controlled arrays; the final 1080p excerpt did not trigger it.
+- Coordinate shot boundaries within +/-30 frames using bounded dynamic search, preserving count, section endpoints and 24–180 frame constraints. Promote only if fewer supplied lyric lines are split; not neural interpretation.
+- Compare qualified take alternatives using grade and, when available, existing neural whole-frame boundary evidence. Keep tradeoffs and incomplete evidence tied; no automatic take selection, person/character identity inference or new model.
+- Lower-thirds yield to confirmed performer coverage without moving; visually discovered and corrected overlapping opening/closing title placement jump on short shots. Existing artwork and legacy nonadaptive modes protected.
+
+## Verification
+Final combined focused suite 89 passed in 21.69s, including six new regression tests, real DINOv2 decoded frame comparison and actual encoded-video integration. All ten source/test blobs exactly match tested local bytes.
+Actual 24-frame 1920x1080 picture-only QA excerpt from upscaled previously edited R04: 32.81s CPU after title correction; 24 qualified matte frames (12 fresh, 12 transported), 4 accepted focus refinements, 21 native trimap refinements, 24 actual relative-depth model inferences and depth key frames, 14 title-protected frames, 23 original emblem frames, 3/3 decoded sample comparisons passed, no sampled technical defect flags. First render exposed title corner jump; corrected render visually inspected and position stayed stable. No new audio or native-HD source detail; not a sustained full-film proof or replacement artistic edit. Source darkness remains severe. No private footage or model weights committed.
+
+Remaining: real CLIP runtime/weights and inference, dedicated high-detail hair/hand segmentation, independent ground-truth model assessment, persistent fictional-character appearance across generated scenes, autonomous full-film generation, physically calibrated lighting, sustained high-resolution throughput, complete native UI/menu inspection and R72 CI/package verification.

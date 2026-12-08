@@ -145,7 +145,7 @@ class SharedEffects:
         from studio_choreography import Choreography
         self.choreography=Choreography(mode,w,h)
         from studio_scene_staging import Stage
-        self.stage=Stage(mode,w,h)
+        self.stage=Stage(mode,w,h);self.subject_expected=False;self.subject_gain=1.;self.unqualified_subject_frames=0
     def apply(self,out,a,depth,controls,i,strength,budget,palette,*,cut=False):
         if cut:self.history.clear()
         w,h=self.w,self.h;beat,bass,mid,high,energy,change,phrase=map(float,controls)
@@ -163,11 +163,19 @@ class SharedEffects:
         # Scene ink follows the direction; the owner-selected palette remains
         # an influence, while the emblem has its own independent color rule.
         palette=.78*np.array(SCENE_INK[self.mode],np.float32)+.22*np.asarray(palette,np.float32)
+        if self.subject_expected:
+            good=.003<float((a>.5).mean())<.68
+            if not good:
+                self.subject_gain=0.;self.history.clear();self.choreography.history.clear();self.unqualified_subject_frames+=1
+            else:self.subject_gain=min(1.,self.subject_gain+.18)
         level=float(strength)*float(budget)
         drive=np.array([max(beat,bass),max(mid,phrase,change),max(bass,high),max(energy*.30,change),max(high,beat*.35),max(phrase,change,beat*.40)],np.float32)*p*level
         drive/=max(1.,float(drive.sum())/2.6)
         camera,echo,glass,fog,optical,layout=map(float,drive)
-        alpha=a[...,None];good=bool(np.any(a>.5));t=i/30
+        # Keep camera/editorial motion available, but do not treat a failed
+        # person mask as permission to refract or illuminate the performer.
+        echo*=self.subject_gain;glass*=self.subject_gain;fog*=self.subject_gain
+        alpha=a[...,None];good=bool(np.any(a>.5)) and (not self.subject_expected or self.subject_gain>=.35);t=i/30
         if good and len(self.history)>=12 and echo>.06:
             picture,old=self.history[-12];m=np.array([[1,0,-.13*w],[0,1,0]],np.float32)
             old=cv.resize(old,(w,h),interpolation=cv.INTER_LINEAR).astype(np.float32)/255
@@ -197,7 +205,7 @@ class SharedEffects:
         if optical>.035:
             grain=self.rng.normal(0,.024,(max(2,h//4),max(2,w//4))).astype(np.float32)
             out=out+cv.resize(grain,(w,h))[...,None]*optical
-            out+=palette*(1-alpha*.8)*np.exp(-((self.x-.12)/.16)**2)[...,None]*optical*.055
+            out+=self.subject_gain*palette*(1-alpha*.8)*np.exp(-((self.x-.12)/.16)**2)[...,None]*optical*.055
             self.counts['optical']+=1
         # Unified camera/optical layout. Warp matte and depth on the same clock.
         z=1+.12*camera+.035*layout
@@ -211,6 +219,7 @@ class SharedEffects:
                 # Inherited dark editorial canvas/optical frame, never white paper.
                 edge=max(1,round(h*.055*layout));out[:edge]*=1-.72*layout;out[-edge:]*=1-.72*layout
                 self.counts['editorial']+=1
-        out,a,depth=self.choreography.apply(out,a,depth,controls,i,strength,budget,palette,cut)
+        out,a,depth=self.choreography.apply(out,a,depth,controls,i,strength,budget*self.subject_gain,palette,cut)
         ordinal=self.choreography.cues.get(self.choreography.start) if self.choreography.cues is not None else None
+        self.stage.subject_expected=self.subject_expected
         return self.stage.apply(out,a,depth,controls,i,strength,budget,palette,ordinal=ordinal,cut=cut)

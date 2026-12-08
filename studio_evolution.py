@@ -167,6 +167,7 @@ class Direction:
         self.previous=None;self.mask_frames=0;self.last_luma=None;self.large_steps=0;self.detail=[]
         self.title_cache={}
         self.shared_effects=shared.SharedEffects(self.cfg['mode'],w,h,self.cfg['seed']) if self.cfg.get('shared_sync') and self.cfg['mode'] in ACTIVE_MODES else None
+        if self.shared_effects is not None:self.shared_effects.subject_expected=self.cfg['subject']
         from studio_scene_words import SceneWords
         self.scene_words=SceneWords(impact,w,h,self.cfg['mode']) if impact else None
         self.shared_controls=shared_controls;self.shared_evidence=shared_evidence or {'status':'not requested'}
@@ -201,7 +202,7 @@ class Direction:
         h,w=self.h,self.w;mode=self.cfg['mode'];s=self.cfg['strength'];p=i/max(1,self.n-1);t=i/30
         self.deferred_title=None
         clean=cleaned if cleaned is not None else (finish.restore(frame) if self.cfg.get('restore_detail') else cv.GaussianBlur(frame,(3,3),.55));f=clean.astype(np.float32)/255;lum=cv.transform(f,np.array([[.0722,.7152,.2126]],np.float32))
-        decision=self.review.observe(frame,matte)
+        decision=self.review.observe(frame,matte,subject_expected=self.cfg['subject'])
         budget=decision['budget'] if self.cfg.get('adaptive_finish') else 1.
         self.budget_sum+=budget
         if self.cfg.get('adaptive_finish') and (decision['cut'] or decision['uncertain']):
@@ -263,13 +264,20 @@ class Direction:
             cloud=cv.resize(np.roll(self.cloud,round(t*1.3),axis=1),(w,h),interpolation=cv.INTER_LINEAR)
             fog=np.clip((cloud-.27)*1.35,0,.75)*np.exp(-((self.y-.68)/.26)**2)*spot*(.36+.53*accent)*s
             behind=fog*(1-a);front=fog*.09
+            if self.shared_effects is not None:
+                # Shared staging owns the atmospheric budget. Avoid stacking
+                # the legacy fog/beam over the new spatial light.
+                protection=1. if good or not self.cfg['subject'] else 0.
+                behind*=.32*protection;front*=.32*protection
             far=adaptive.depth_light(depth,a) if self.cfg.get('relative_depth') else None
             if far is not None:
                 behind*=.35+.65*(narrative_finish.atmosphere(far) if self.cfg.get('adaptive_finish') else far);front*=.5;self.depth_frames+=1
             out=_mix(out,np.array([.24,.34,.44],np.float32),behind[...,None]);out=_mix(out,np.array([.19,.27,.31],np.float32),front[...,None])
             emerald=np.exp(-(((self.x-(cx+.22))/.18)**2+((self.y-.47)/.38)**2))*(1-a)
+            if self.shared_effects is not None:emerald*=.40*protection
             out+=emerald[...,None]*palette*.15*accent*s
             beam=np.exp(-((self.x-cx-(self.y-.25)*.13)/(.045+.25*self.y))**2)*np.clip((.94-self.y)/.65,0,1)
+            if self.shared_effects is not None:beam*=.40*protection
             out+=beam[...,None]*(1-alpha)*np.array([.014,.030,.051],np.float32)*(.25+.55*accent)*s
             if mode=='nocturnal_ritual':out=self.title(out,self.cfg['heading'],'02 / AFTER DARK',max(opening,closing),False)
             else:
@@ -290,7 +298,8 @@ class Direction:
                 dy=np.cos(self.x*15-t*1.1)*h*.012*accent*s
                 refract=cv.remap(out,self.xx+dx,self.yy+dy,cv.INTER_LINEAR,borderMode=cv.BORDER_REFLECT_101)
                 # Distortion lives mostly in the environment, not across the face.
-                out=_mix(out,refract,(1-alpha)*accent*(.36 if self.cfg.get('adaptive_finish') else .9))
+                protect=0. if self.shared_effects is not None and self.cfg['subject'] and not good else 1.
+                out=_mix(out,refract,(1-alpha)*accent*(.36 if self.cfg.get('adaptive_finish') else .9)*protect)
                 smooth=cv.GaussianBlur(gray,(0,0),max(1.,w/180));metal=(.5+.5*np.sin(smooth*7+self.x*10-self.y*9+t*.8))**2
                 chromed=np.stack((.10+.65*metal,.09+.57*metal,.08+.52*metal),-1)
                 out=_mix(out,chromed,alpha*accent*s*(.22 if self.cfg.get('adaptive_finish') else .58))
@@ -387,7 +396,7 @@ class Direction:
         return result
 
     def report(self):
-        return dict(mode=self.cfg['mode'],scene_words=self.scene_words.report() if self.scene_words is not None else {},shared_music=self.shared_evidence,choreography=dict(self.shared_effects.choreography.counts) if self.shared_effects is not None else {},choreography_combinations=self.shared_effects.choreography.combinations if self.shared_effects is not None else 0,choreography_history_fallbacks=self.shared_effects.choreography.history_fallbacks if self.shared_effects is not None else 0,stage_frames=dict(self.shared_effects.stage.counts) if self.shared_effects is not None else {},stage_visibility_lifts=self.shared_effects.stage.visibility_lifts if self.shared_effects is not None else 0,environment_frames=self.shared_effects.stage.environment_frames if self.shared_effects is not None else 0,stage_roles=dict(self.shared_effects.stage.roles) if self.shared_effects is not None else {},mean_stage_scale=round(self.shared_effects.stage.scale_sum/max(1,self.shared_effects.stage.frames),4) if self.shared_effects is not None else None,shared_effect_frames=dict(self.shared_effects.counts) if self.shared_effects is not None else {},fusion_emphasis=dict(self.shared_effects.fusion_leaders) if self.cfg['mode']=='all_fusion' and self.shared_effects is not None else {},frames=self.n,matte_frames=self.mask_frames,detail_score=round(float(np.mean(self.detail)),4) if self.detail else 0.,exposure_corrections=self.large_steps,music_evidence=self.audio_evidence,accent_frames=list(self.peaks),original_emblem_frames=self.emblem_frames,behind_emblem_frames=self.behind_emblem_frames,graphic_protected_frames=self.graphic_protected_frames,technical_review=self.review.report(),mean_effect_budget=round(self.budget_sum/max(1,self.review.frames),4),relative_depth_frames=self.depth_frames,relative_depth_evidence=self.depth_evidence,trimap_refined_frames=self.edge_frames,codec_review=self.codec_evidence,foreground_detail_repairs=self.detail_repairs,grade_repair_frames=self.grade_repairs,grade_loss_reduction=round(self.grade_gain,5),depth_key_frames=self.depth_key_frames,mean_visibility_recovery=round(self.visibility_recovery/max(1,self.n),4),scope='Local picture composite; lighting and haze are artistic 2D effects, not reconstructed scene radiometry')
+        return dict(mode=self.cfg['mode'],scene_words=self.scene_words.report() if self.scene_words is not None else {},shared_music=self.shared_evidence,choreography=dict(self.shared_effects.choreography.counts) if self.shared_effects is not None else {},choreography_combinations=self.shared_effects.choreography.combinations if self.shared_effects is not None else 0,choreography_history_fallbacks=self.shared_effects.choreography.history_fallbacks if self.shared_effects is not None else 0,stage_frames=dict(self.shared_effects.stage.counts) if self.shared_effects is not None else {},stage_visibility_lifts=self.shared_effects.stage.visibility_lifts if self.shared_effects is not None else 0,environment_frames=self.shared_effects.stage.environment_frames if self.shared_effects is not None else 0,optical_limited_frames=self.shared_effects.stage.light_limited_frames if self.shared_effects is not None else 0,unqualified_subject_frames=self.shared_effects.unqualified_subject_frames if self.shared_effects is not None else 0,stage_roles=dict(self.shared_effects.stage.roles) if self.shared_effects is not None else {},mean_stage_scale=round(self.shared_effects.stage.scale_sum/max(1,self.shared_effects.stage.frames),4) if self.shared_effects is not None else None,shared_effect_frames=dict(self.shared_effects.counts) if self.shared_effects is not None else {},fusion_emphasis=dict(self.shared_effects.fusion_leaders) if self.cfg['mode']=='all_fusion' and self.shared_effects is not None else {},frames=self.n,matte_frames=self.mask_frames,detail_score=round(float(np.mean(self.detail)),4) if self.detail else 0.,exposure_corrections=self.large_steps,music_evidence=self.audio_evidence,accent_frames=list(self.peaks),original_emblem_frames=self.emblem_frames,behind_emblem_frames=self.behind_emblem_frames,graphic_protected_frames=self.graphic_protected_frames,technical_review=self.review.report(),mean_effect_budget=round(self.budget_sum/max(1,self.review.frames),4),relative_depth_frames=self.depth_frames,relative_depth_evidence=self.depth_evidence,trimap_refined_frames=self.edge_frames,codec_review=self.codec_evidence,foreground_detail_repairs=self.detail_repairs,grade_repair_frames=self.grade_repairs,grade_loss_reduction=round(self.grade_gain,5),depth_key_frames=self.depth_key_frames,mean_visibility_recovery=round(self.visibility_recovery/max(1,self.n),4),scope='Local picture composite; lighting and haze are artistic 2D effects, not reconstructed scene radiometry')
 
 
 def render_variants(base,at,n,outputs,w,h,*,cancel=lambda:None,model=None,depth_model=None,analysis_audio=None,phrase_boundaries=(),planned_accents=None,models=None):

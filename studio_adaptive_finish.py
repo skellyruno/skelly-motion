@@ -37,9 +37,9 @@ class ShotReview:
         self.previous=None;self.previous_color=None;self.previous_mask=None;self.previous_output=None
         self.frames=0;self.cuts=0;self.uncertain=0;self.valid_masks=0
         self.black=0;self.clipped=0;self.detail_loss=0;self.exposure_jump=0
-        self.motion=0.;self.budget=1.;self.source_darkening=0;self.source_rgb=None
+        self.motion=0.;self.budget=1.;self.source_darkening=0;self.source_rgb=None;self.discontinuity_ticks=[];self.missing_ranges=[];self.missing_frames=0
 
-    def observe(self,frame,matte):
+    def observe(self,frame,matte,*,subject_expected=False):
         thumb=cv.resize(frame,(96,54),interpolation=cv.INTER_AREA)
         gray=cv.cvtColor(thumb,cv.COLOR_BGR2GRAY).astype(np.float32)/255
         color=cut_sample(thumb);cut=False;motion=0.
@@ -52,7 +52,13 @@ class ShotReview:
         valid=mask is not None and .003<float(np.mean(mask>.5))<.68
         uncertain=bool(valid and self.previous_mask is not None and not cut and mask_agreement(self.previous_mask,mask)<.18)
         if cut:self.cuts+=1;self.previous_output=None
-        if uncertain:self.uncertain+=1
+        if uncertain:
+            self.uncertain+=1
+            if len(self.discontinuity_ticks)<128:self.discontinuity_ticks.append(self.frames)
+        if subject_expected and (not valid or uncertain):
+            self.missing_frames+=1
+            if self.missing_ranges and self.missing_ranges[-1][1]==self.frames:self.missing_ranges[-1][1]=self.frames+1
+            elif len(self.missing_ranges)<128:self.missing_ranges.append([self.frames,self.frames+1])
         if valid:self.valid_masks+=1
         self.frames+=1;self.previous=gray;self.previous_color=color;self.previous_mask=mask if valid else None
         self.motion=.7*self.motion+.3*motion
@@ -79,7 +85,7 @@ class ShotReview:
         self.previous_output=float(g.mean())
 
     def report(self):
-        return dict(frames=self.frames,cuts=self.cuts,matte_discontinuities=self.uncertain,valid_mattes=self.valid_masks,unexpected_black=self.black,added_clipping=self.clipped,detail_loss=self.detail_loss,exposure_jumps=self.exposure_jump,source_darkening=self.source_darkening,needs_review=bool(self.uncertain or self.black or self.clipped or self.detail_loss or self.exposure_jump or self.source_darkening),scope='Thumbnail technical diagnostics, not identity, aesthetics or safety certification')
+        return dict(frames=self.frames,cuts=self.cuts,matte_discontinuities=self.uncertain,matte_discontinuity_ticks=list(self.discontinuity_ticks),unqualified_matte_frames=self.missing_frames,unqualified_matte_ranges=[list(r) for r in self.missing_ranges],valid_mattes=self.valid_masks,unexpected_black=self.black,added_clipping=self.clipped,detail_loss=self.detail_loss,exposure_jumps=self.exposure_jump,source_darkening=self.source_darkening,needs_review=bool(self.uncertain or self.black or self.clipped or self.detail_loss or self.exposure_jump or self.source_darkening),scope='Thumbnail technical diagnostics, not identity, aesthetics or safety certification')
 
 
 def depth_light(depth, matte):

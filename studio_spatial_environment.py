@@ -31,6 +31,6 @@ class Environment:
             if value>.001:field+=float(value)*fields[j]
         field=np.clip(field,0,1)
         # Stronger at structural beats but bounded in both space and time.
-        texture=np.clip(.28*reflection+.30*gray[...,None]+np.asarray(ink,np.float32)*(.14+.50*field[...,None]),0,1)
-        alpha=np.clip((.20+.50*field)*drive*(.75+.25*bass),0,.72)
+        texture=np.clip(.28*reflection+.30*gray[...,None]+np.asarray(ink,np.float32)*(.07+.59*field[...,None]),0,1)
+        alpha=np.clip((.08+.64*field)*drive*(.75+.25*bass),0,.72)
         return cv.resize(texture,(self.w,self.h),interpolation=cv.INTER_LINEAR),cv.resize(alpha,(self.w,self.h),interpolation=cv.INTER_LINEAR)

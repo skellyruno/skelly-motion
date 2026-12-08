@@ -33,7 +33,7 @@ class Stage:
         self.sw=min(w,480);self.sh=max(2,round(h*self.sw/w));self.x,self.y=np.meshgrid(np.linspace(0,1,self.sw,dtype=np.float32),np.linspace(0,1,self.sh,dtype=np.float32))
         self.pose=None;self.weights=None;self.visibility_lifts=0;self.amount=None;self.scale_sum=0.;self.frames=0
         from studio_spatial_environment import Environment
-        self.environment=Environment(w,h);self.story=[];self.story_at=0;self.roles={};self.environment_frames=0
+        self.environment=Environment(w,h);self.story=[];self.story_at=0;self.roles={};self.environment_frames=0;self.light_limited_frames=0;self.subject_expected=False;self.matte_gain=1.
 
     def apply(self,frame,matte,depth,controls,i,strength,budget,palette,*,ordinal=None,cut=False):
         beat,bass,mid,high,energy,change,phrase=map(float,controls)
@@ -74,6 +74,11 @@ class Stage:
         source=np.clip(frame,0,1);lum=cv.transform(source,np.array([[.0722,.7152,.2126]],np.float32))
         valid=matte is not None and matte.shape==(h,w) and .003<float((matte>.5).mean())<.68
         a=np.clip(matte,0,1) if valid else np.zeros((h,w),np.float32)
+        # Missing evidence is not a background mask. Do not paint over an
+        # untracked performer; recover spatial lighting over several frames.
+        if self.subject_expected:
+            self.matte_gain=min(1.,self.matte_gain+.18) if valid else 0.
+        protection=self.matte_gain if self.subject_expected else 1.
         if valid and float(np.mean(lum[a>.5]))<.20:
             lift=np.power(source,.74);source=source+(lift-source)*a[...,None]*amount*.86;self.visibility_lifts+=1
         gamma,contrast,sat,*gain=weights@LOOKS
@@ -122,18 +127,13 @@ class Stage:
                 layer=blur*.24+np.array([.05,.68,.12],np.float32)*beam[...,None]*.43+np.array([.47,.06,.28],np.float32)*rim[...,None]*.12
             env+=layer*weight
         env=cv.resize(env,(w,h),interpolation=cv.INTER_LINEAR)
+        spatial=None;opacity_map=None
         if chapter is not None:
             tick=self.story_at+i;phase=tick/210.
             u=min(1.,(tick-chapter['start'])/24.);u=u*u*(3-2*u)
             motif=(1-u)*chapter.get('previous_motif',chapter['motif'])+u*chapter['motif']
             spatial,opacity_map=self.environment.render(source,weights,tint,phase,motif,arc*amount,bass)
             env=env+(spatial-env)*opacity_map[...,None]
-            # Full-bleed directions get an actual background transformation;
-            # retain the confirmed subject and gate far depth where available.
-            if valid:
-                bg=(1-a)*opacity_map*.70
-                if depth is not None:bg*=.50+.50*np.clip(1-depth,0,1)
-                source=source+(spatial-source)*bg[...,None]
             self.environment_frames+=1
         # Preserve the complete source picture inside the primary composition.
         # One affine mapping for RGB/matte/depth. The optical surround is a
@@ -143,17 +143,28 @@ class Stage:
         # the primary picture. Retain source texture and avoid painting over
         # the foreground even when the model is missing (weaker full-frame mix).
         bleed=float(weights[0]+weights[2]+weights[5])
-        if bleed>.01:
-            light=(1-a)*amount*bleed*(.40 if valid else .18)
+        # Spend one optical budget on the primary image. Shape the light
+        # using its actual luminance; avoid repeated diffuse washes that
+        # raise the shadow floor and hide texture. Surround remains expressive.
+        from studio_optical_budget import illuminate
+        if bleed>.01 or spatial is not None:
+            broad=np.full((h,w),amount*bleed*(.40 if valid else .18),np.float32)
+            direct=opacity_map*.70 if spatial is not None and valid else np.zeros_like(broad)
+            total=broad+direct
+            optical=env if spatial is None else (env*broad[...,None]+spatial*direct[...,None])/np.maximum(total[...,None],1e-6)
+            light=(1-a)*total*protection
             if depth is not None:light*=.55+.45*np.clip(1-depth,0,1)
-            source=source+(env-source)*light[...,None]
+            source,limited=illuminate(source,optical,light)
+            self.light_limited_frames+=int(limited)
         nw=max(2,min(w,round(w*z)));nh=max(2,min(h,round(h*z)))
         left=round((w-nw)*xpos);top=round((h-nh)*ypos)
         surround=np.clip(source*(1-opacity*amount)+env*opacity*amount,0,1)
         primary=cv.resize(source,(nw,nh),interpolation=cv.INTER_AREA)
         # Soft panel edge so the staging does not read as a pasted rectangle.
         # Protect the confirmed matte all the way to the source boundary.
-        yy,xx=np.indices((nh,nw),dtype=np.float32);border=np.minimum(np.minimum(xx,nw-1-xx),np.minimum(yy,nh-1-yy))
+        # Separable edge ramps avoid two full-sized coordinate grids.
+        xx=np.arange(nw,dtype=np.float32);yy=np.arange(nh,dtype=np.float32)
+        border=np.minimum(np.minimum(xx,nw-1-xx)[None,:],np.minimum(yy,nh-1-yy)[:,None])
         feather=np.clip(border/max(1.,h*.013),0,1)
         resized_a=cv.resize(a,(nw,nh),interpolation=cv.INTER_AREA)
         feather=np.maximum(feather,resized_a)

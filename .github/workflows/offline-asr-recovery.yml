@@ -1,0 +1,62 @@
+name: Offline English ASR recovery
+on:
+  push:
+    branches: [chore/offline-asr-recovery-20261208]
+    paths: ['.github/workflows/offline-asr-recovery.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      HF_HUB_DISABLE_XET: '1'
+      HF_HUB_DISABLE_TELEMETRY: '1'
+    steps:
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Recover binary wheels and public model
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p bundle/wheels bundle/model
+          python -m pip download --only-binary=:all: -d bundle/wheels 'faster-whisper==1.2.1'
+          python -m pip install --no-index --find-links bundle/wheels 'faster-whisper==1.2.1'
+          python - <<'PY'
+          from huggingface_hub import HfApi,snapshot_download
+          from pathlib import Path
+          import json
+          repo='Systran/faster-whisper-small.en'
+          sha=HfApi().model_info(repo).sha
+          assert sha and len(sha)==40
+          snapshot_download(repo_id=repo,revision=sha,local_dir='bundle/model',allow_patterns=['config.json','model.bin','tokenizer.json','vocabulary.*','preprocessor_config.json','README.md'])
+          for name in ('config.json','model.bin','tokenizer.json'):
+              assert Path('bundle/model',name).is_file(), name
+          Path('bundle/model-revision.json').write_text(json.dumps({'repository':repo,'revision':sha,'runtime':'faster-whisper==1.2.1','python':'3.13','platform':'Linux x86_64'},indent=2))
+          PY
+          rm -rf bundle/model/.cache
+      - name: Run a real local-only recognition smoke test
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq espeak-ng
+          espeak-ng -v en-us -s 145 -w /tmp/fixture.wav "The audio signal is clear. Adjust the output level."
+          HF_HUB_OFFLINE=1 python - <<'PY'
+          from faster_whisper import WhisperModel
+          import json
+          from pathlib import Path
+          model=WhisperModel('bundle/model',device='cpu',compute_type='int8',local_files_only=True,cpu_threads=2)
+          segs,info=model.transcribe('/tmp/fixture.wav',language='en',beam_size=5,word_timestamps=True)
+          rows=[{'text':s.text,'start':s.start,'end':s.end} for s in segs]
+          assert rows and 'audio' in ' '.join(s['text'].lower() for s in rows),rows
+          Path('bundle/smoke.json').write_text(json.dumps(rows,indent=2))
+          PY
+          (cd bundle && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: skell-motion-offline-asr-small-en-linux-py313
+          path: bundle/
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error

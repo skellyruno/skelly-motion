@@ -5151,6 +5151,10 @@ def run_autoedit(project_id: str, job_id: str, opts: dict, settings: dict) -> No
         filler_cuts = sa.filler_ranges(words, opts["fillers"])
         if filler_cuts:
             segments = sa.subtract_ranges(segments, filler_cuts) or segments
+        protected_intro = 0.0
+        if opts["zoom_mode"] == "context":
+            segments, protected_intro = context_plan_lib.protect_intro_segments(opts.get("context_plan"), segments, duration)
+            filler_cuts = [(a,b) for a,b in filler_cuts if a >= protected_intro]
         zoom, ui_events = [], []
         context_accepted = 0
         if opts["zoom"] != "off":
@@ -5197,8 +5201,13 @@ def run_autoedit(project_id: str, job_id: str, opts: dict, settings: dict) -> No
         broll_plan = []
         if opts["broll"]:
             library = broll_library()
-            broll_plan = broll_lib.plan_broll(editorial_words, library, main_len) if library else []
+            protected = context_plan_lib.protected_picture_ranges(protected_intro, zoom, segments) if opts["zoom_mode"] == "context" else []
+            broll_plan = broll_lib.plan_broll(editorial_words, library, main_len, protected=protected) if library else []
 
+        if opts.get("caption_confidence_gate"):
+            from studio_caption_delivery import layout_cues
+            boundaries = [sum(b-a for a,b in segments[:i]) for i in range(1,len(segments))]
+            cues = layout_cues(cues, main_len, boundaries=boundaries)
         published = edit.shift_cues(cues, lead)  # captions for the finished file include the intro
         perf.atomic_write_json(p / "captions.json", published, ensure_ascii=False)
         (p / "captions.srt").write_text(edit.to_srt(published), encoding="utf-8")

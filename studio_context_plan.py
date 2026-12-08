@@ -1,6 +1,7 @@
 """Opt-in screen-recording reframing and conservative ASR caption review."""
 from __future__ import annotations
 import math
+from studio_caption_consensus import timing_safe
 
 
 def plan_context_keys(reader, spec, duration, kept):
@@ -83,7 +84,7 @@ def review_cues(cues, words, threshold=.75):
                 if float(ws[k]['end'])>a:group.append(ws[k])
                 k+=1
             text=' '.join(str(w.get('text','')).strip() for w in group)
-            if group and all(valid(w) for w in group) and ' '.join(text.split())==' '.join(str(cue['text']).split()):result.append(cue)
+            if timing_safe(group) and all(valid(w) for w in group) and ' '.join(text.split())==' '.join(str(cue['text']).split()):result.append(cue)
             else:withheld+=1
         return result,withheld
     except (TypeError,ValueError,KeyError,OverflowError):
@@ -113,3 +114,32 @@ def words_in_cues(words, cues):
         return result
     except (ValueError, TypeError, KeyError, OverflowError):
         return []
+
+
+def protect_intro_segments(spec, segments, duration):
+    """Preserve the authored intro on the source clock, including before cuts."""
+    try:
+        intro = float(spec.get('protect_intro', 0)) if isinstance(spec, dict) else 0
+        if not math.isfinite(intro) or intro <= 0:
+            return segments, 0.0
+        intro = min(intro, duration)
+        merged = []
+        for a,b in sorted([(0.0, intro), *segments]):
+            if merged and a <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+            else:
+                merged.append((a,b))
+        return merged, intro
+    except (ValueError, TypeError, OverflowError):
+        return segments, 0.0
+
+
+def protected_picture_ranges(intro, keys, segments):
+    """Map intro and active zoom transitions into post-cut B-roll time."""
+    def mapped(t):
+        return sum(max(0.0, min(b,t)-a) for a,b in segments)
+    ranges = [(0.0, mapped(intro))] if intro > 0 else []
+    for a,b in zip(keys, keys[1:]):
+        if max(a[1], b[1]) > 1.0001:
+            ranges.append((mapped(a[0]), mapped(b[0])))
+    return [(a,b) for a,b in ranges if b > a]

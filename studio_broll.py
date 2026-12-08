@@ -6,6 +6,7 @@ playing) when you say one of its keywords.
 from __future__ import annotations
 
 import re
+import math
 from pathlib import Path
 from typing import Any
 
@@ -58,13 +59,20 @@ def slug(name: str) -> str:
 
 
 def plan_broll(words: list[dict], library: list[dict], main_len: float, *, min_gap: float = 18.0,
-               max_len: float = 3.5, max_share: float = .12, max_uses: int = 2) -> list[dict]:
+               max_len: float = 3.5, max_share: float = .12, max_uses: int = 2,
+               protected: tuple | list = ()) -> list[dict]:
     """Where to cut B-roll in, on the output timeline.
 
     `words` are the spoken words (output timeline); `library` items are {"name", "path", "duration", "keywords"}.
     Spaced out (one per `min_gap` seconds at most), never more than `max_share` of the video once there is one clip in, each clip used at most
     `max_uses` times, and never in the first 3 seconds or last 2.
     """
+    try:
+        spans = [(float(a), float(b)) for a,b in protected]
+        if any(not (math.isfinite(a) and math.isfinite(b) and 0 <= a < b) for a,b in spans):
+            return []
+    except (TypeError, ValueError, OverflowError):
+        return []
     index: dict[str, list[dict]] = {}
     for item in library:
         for kw in item.get("keywords", []):
@@ -91,7 +99,11 @@ def plan_broll(words: list[dict], library: list[dict], main_len: float, *, min_g
         length = min(max_len, float(item.get("duration") or max_len), main_len - start - .5)
         if length < 1.2 or (plan and covered + length > max_share * main_len):  # the first clip is always allowed
             continue
-        plan.append({"start": round(start, 2), "length": round(length, 2), "path": item["path"], "name": item["name"],
+        # Check the same rounded times that will reach the renderer.
+        start, length = round(start, 2), round(length, 2)
+        if any(start < b and start + length > a for a,b in spans):
+            continue
+        plan.append({"start": start, "length": length, "path": item["path"], "name": item["name"],
                      "keyword": stem(str(w["text"]))})
         used[item["name"]] = used.get(item["name"], 0) + 1
         last_end, covered = start + length, covered + length

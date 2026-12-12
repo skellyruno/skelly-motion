@@ -46,7 +46,62 @@ class ProductShot:
 def write_frames(scene,w,h,asset,folder,fps,font,check_cancel=lambda:None):
     folder=Path(folder);folder.mkdir(parents=True,exist_ok=True)
     with Image.open(asset) as im:shot=ProductShot(ImageOps.exif_transpose(im),w,h,scene,font)
+    # Opt-in: preserve existing saved scenes and their narration/attribution lanes.
+    stage=ProductStage(shot.src,w,h,shot.focus) if scene.get('product_camera')=='perspective' else None
     for i in range(scene['frames']):
         if i%12==0:check_cancel()
-        shot.render(i/fps).save(folder/f'{i+1:05d}.jpg',quality=94,subsampling=0)
+        frame=stage.render(min(1.,i/max(1.,(scene['frames']-1)*.76))) if stage is not None else shot.render(i/fps)
+        frame.save(folder/f'{i+1:05d}.jpg',quality=94,subsampling=0)
     return fps
+
+
+
+def ease(t):
+    t=max(0.,min(1.,t)); return t*t*t*(10+t*(-15+6*t))
+
+
+def corners(w,h,aspect,t,focus=(.5,.5)):
+    u=ease(t); s=min(w*.86/aspect,h*.63)*(1+1.05*(1-u))
+    yaw=.52*(1-u); pitch=-.20*(1-u); roll=-.06*(1-u)
+    d=4*max(1.,aspect); f=s*d
+    cx=w*.5+(.5-focus[0])*s*aspect*.9*(1-u)
+    cy=h*.46+(.5-focus[1])*s*.9*(1-u)
+    out=[]
+    for x,y in [(-aspect/2,-.5),(aspect/2,-.5),(aspect/2,.5),(-aspect/2,.5)]:
+        X=x*math.cos(yaw); Z=-x*math.sin(yaw)
+        Y=y*math.cos(pitch)-Z*math.sin(pitch); Z=y*math.sin(pitch)+Z*math.cos(pitch)
+        X,Y=X*math.cos(roll)-Y*math.sin(roll),X*math.sin(roll)+Y*math.cos(roll)
+        out.append((cx+f*X/(d+Z),cy+f*Y/(d+Z)))
+    return np.asarray(out,dtype=float)
+
+
+def project(image,size,quad):
+    w,h=image.size; rows=[]; target=[]
+    for (x,y),(u,v) in zip(quad,[(0,0),(w,0),(w,h),(0,h)]):
+        rows.extend([[x,y,1,0,0,0,-u*x,-u*y],[0,0,0,x,y,1,-v*x,-v*y]])
+        target.extend([u,v])
+    coefficients=np.linalg.solve(np.asarray(rows),np.asarray(target))
+    return image.transform(size,Image.Transform.PERSPECTIVE,coefficients,Image.Resampling.BICUBIC,fillcolor=(0,0,0,0))
+
+
+class ProductStage:
+    """Perspective presentation of genuine capture pixels, not fabricated control states."""
+    def __init__(self,image,w,h,focus=(.5,.5)):
+        self.source=image.convert('RGBA'); self.w=w; self.h=h
+        self.focus=tuple(max(0.,min(1.,float(x))) for x in focus)
+        y,x=np.ogrid[:h,:w]; x=x/w; y=y/h
+        light=np.exp(-((x-.67)**2*7+(y-.26)**2*5)); base=np.zeros((h,w,3),np.float32)
+        base[:]=[5,8,8]; base+=light[:,:,None]*[13,29,21]
+        self.background=Image.fromarray(np.uint8(base)).convert('RGBA')
+    def render(self,t):
+        w,h=self.w,self.h; p=corners(w,h,self.source.width/self.source.height,t,self.focus)
+        face=project(self.source,(w,h),p)
+        alpha=face.getchannel('A'); bg=self.background.copy()
+        shadow=Image.new('RGBA',(w,h),(0,0,0,0)); shadow.putalpha(alpha.filter(ImageFilter.GaussianBlur(max(2,h*.025))).point(lambda x:int(x*.65)))
+        bg.alpha_composite(shadow,(0,max(1,round(h*.025))))
+        # A thin extruded silhouette behind the genuine face; never paint invented control values.
+        depth=max(1,round(h*.016*(1-ease(t))))
+        edge=Image.new('RGBA',(w,h),(23,28,25,0)); edge.putalpha(alpha)
+        for dy in range(depth,0,-1): bg.alpha_composite(edge,(0,dy))
+        bg.alpha_composite(face)
+        return bg.convert('RGB')

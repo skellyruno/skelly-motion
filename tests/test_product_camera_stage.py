@@ -45,3 +45,20 @@ def test_product_frame_writer_opt_in_and_legacy(tmp_path):
                 image.load()
                 assert image.size==(320,180)
     assert (tmp_path/'legacy'/'00001.jpg').read_bytes()!=(tmp_path/'perspective'/'00001.jpg').read_bytes()
+
+
+def test_campaign_writer_preserves_clock_and_legacy(tmp_path):
+    import pytest
+    asset=tmp_path/'source.png'
+    Image.new('RGB',(120,80),(200,70,30)).save(asset)
+    spec={'start':0,'end':.25,'frames':6,'product_camera':'campaign','focus_point':[.5,.5]}
+    font=lambda *args: ImageFont.load_default()
+    folder=tmp_path/'campaign'
+    assert write_frames(spec,320,180,asset,folder,24,font)==24
+    assert [p.name for p in sorted(folder.glob('*.jpg'))]==[f'{i:05d}.jpg' for i in range(1,7)]
+    for frame in folder.glob('*.jpg'):
+        with Image.open(frame) as im:
+            im.load()
+            assert im.size==(320,180)
+    with pytest.raises(ValueError,match='frame count'):
+        write_frames(dict(spec,frames=25),320,180,asset,tmp_path/'invalid',24,font)

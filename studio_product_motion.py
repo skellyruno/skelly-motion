@@ -45,6 +45,19 @@ class ProductShot:
 
 def write_frames(scene,w,h,asset,folder,fps,font,check_cancel=lambda:None):
     folder=Path(folder);folder.mkdir(parents=True,exist_ok=True)
+    if scene.get('product_camera') == 'campaign':
+        from studio_product_campaign import CampaignStage, finite
+        rate=finite(fps,'frame rate')
+        count=scene['frames']
+        if not 1<=rate<=60 or isinstance(count,bool) or not isinstance(count,int) or not 1<=count<=3600:
+            raise ValueError('invalid campaign frame clock')
+        stage=CampaignStage(asset,w,h,scene,font,check_cancel)
+        if abs(count-stage.duration*rate)>1:
+            raise ValueError('campaign frame count differs from shot duration')
+        for i in range(count):
+            if i%12==0:check_cancel()
+            stage.render(i/rate).save(folder/f'{i+1:05d}.jpg',quality=94,subsampling=0)
+        return fps
     with Image.open(asset) as im:shot=ProductShot(ImageOps.exif_transpose(im),w,h,scene,font)
     # Opt-in: preserve existing saved scenes and their narration/attribution lanes.
     stage=ProductStage(shot.src,w,h,shot.focus) if scene.get('product_camera')=='perspective' else None

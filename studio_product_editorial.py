@@ -6,7 +6,7 @@ from pathlib import Path
 from zipfile import ZipFile
 from bisect import bisect_right
 from functools import lru_cache
-import argparse, hashlib, json, subprocess, tempfile, os, math
+import argparse, hashlib, json, subprocess, tempfile, os, math, warnings
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -46,6 +46,22 @@ def crop(im,box):
 def fit_shape(im,w,h):
     scale=min(w/im.shape[1],h/im.shape[0]); return max(1,round(im.shape[1]*scale)),max(1,round(im.shape[0]*scale))
 
+@lru_cache(maxsize=128)
+def resolve_font(file,size,kind):
+    # Preserve the approved font when installed. On hosts without Inter, use
+    # a real platform font; Pillow's scalable embedded font is the final fallback.
+    windows=Path(os.environ.get('WINDIR','C:/Windows'))/'Fonts'
+    candidates=[Path(file),windows/({'heavy':'arialbd.ttf','medium':'arial.ttf','mono':'consola.ttf'}[kind]),
+        Path('/usr/share/fonts/truetype/dejavu')/({'heavy':'DejaVuSans-Bold.ttf','medium':'DejaVuSans.ttf','mono':'DejaVuSansMono.ttf'}[kind])]
+    for candidate in candidates:
+        try:
+            font=ImageFont.truetype(str(candidate),size)
+            if candidate!=Path(file):warnings.warn(f'Editorial font fallback: {candidate}',RuntimeWarning,stacklevel=2)
+            return font
+        except OSError:continue
+    warnings.warn('Editorial font fallback: Pillow embedded font',RuntimeWarning,stacklevel=2)
+    return ImageFont.load_default(size=size)
+
 class Editorial:
     def __init__(self,a,events=(),width=1920,height=1080,font_dir='/usr/share/fonts/opentype/inter',mono='/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf'):
         if (width,height) not in ((960,540),(1920,1080),(3840,2160)): raise ValueError('unsupported landscape canvas')
@@ -62,7 +78,7 @@ class Editorial:
     @lru_cache(maxsize=256)
     def text_sprite(self,txt,size,color,kind):
         file=self.mono if kind=='mono' else self.font_dir/('InterDisplay-Black.otf' if kind=='heavy' else 'InterDisplay-Medium.otf')
-        font=ImageFont.truetype(str(file),max(1,self.p(size)))
+        font=resolve_font(file,max(1,self.p(size)),kind)
         b=font.getbbox(txt); im=Image.new('RGBA',(max(1,b[2]-b[0]+4),max(1,b[3]-b[1]+4)));ImageDraw.Draw(im).text((2-b[0],2-b[1]),txt,font=font,fill=(*color,255));return np.array(im)
     def text(self,f,txt,x,y,size,col=INK,kind='heavy',align='left',maxw=900):
         t=self.text_sprite(txt,size,col,kind);limit=self.p(maxw)

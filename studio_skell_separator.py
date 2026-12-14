@@ -32,9 +32,11 @@ def separate_stereo(mix,manifest,*,cancel=lambda:None):
     if x.ndim!=2 or x.shape[1]!=2 or not 1<=n<=RATE*180 or not np.isfinite(x).all() or np.max(abs(x))>1:raise ValueError('invalid separator input')
     with tempfile.TemporaryDirectory() as td:
         root=Path(td);inp=root/'mix.f32';outs=[root/(s+'.f32') for s in ('voice','ambience','reverb')]
-        # Flush exactly enough to retrieve every input sample. Never pad the
-        # delivered voice/residual with invented post-roll or change the clock.
-        np.pad(x,((0,delay),(0,0))).astype('<f4').tofile(inp)
+        # Classical writes exactly its input length, while render_tiny writes
+        # input length plus its own 2880-sample drain. Pad only the classical
+        # input. Both outputs must have exactly n+delay frames before alignment.
+        neural=pin['engine']=='tiny-neural-experimental'
+        (x if neural else np.pad(x,((0,delay),(0,0)))).astype('<f4').tofile(inp)
         cmd=[binary,inp,*outs]
         if pin['engine']=='tiny-neural-experimental':cmd.append('.65')
         run_child(cmd,cancel=cancel,timeout=600);cancel();load_manifest(manifest)

@@ -139,3 +139,9 @@
 - Use the existing Skell Motion application and job system, not a separate production app. Support compatible registered plugin adapters; do not claim arbitrary VST3 capture until verified.
 - Preserve R16 editorial identity, full authentic controls, slow purposeful gestures and audible native processing. No decorative spirals, isolated Tape Echo artwork or invented knob movement.
 - Prefer aligned actual stems or a verified separator, label estimates honestly, compensate reported latency and preserve the complementary mix. Reuse verified capture caches. Keep private media out of Git. See docs/PLUGIN_FILMS.md.
+
+
+## Launch campaign — one flagship (R26)
+- Keep one selected flagship per plugin launch. Preserve R23 as the Skelliere creative baseline; alternate cuts remain drafts, never overwrite the approved film. Separate visual showcases from audible effect studies.
+- Prefer clear same-phrase original/processed/original comparisons at the same gain, honest layer provenance, complete native effect panels, deliberate automation and distinct effect identities. Never call an editorial return native bypass, or promote a separator solely on synthetic results. New captures require actual parameter and audio verification.
+- See docs/PLUGIN_FILMS_R26.md.

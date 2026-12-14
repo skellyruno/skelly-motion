@@ -9,6 +9,10 @@
   const status = $('pluginFilmStatus'), progress = $('pluginFilmProgress'), result = $('pluginFilmResult');
   const list = $('pluginFilmEffects'), config = $('pluginFilmConfig');
   let catalog = [], running = null, poll = null;
+  const batch = document.createElement('input'); batch.type='checkbox'; batch.checked=true; batch.id='pluginFilmCampaign';
+  const batchLabel=document.createElement('label'); batchLabel.append(batch,document.createTextNode(' Also create a showcase and individual effect studies'));
+  $('pluginFilmForm').append(batchLabel);
+  const campaignLinks=document.createElement('div'); result.append(campaignLinks);
   function setStatus(message) { status.textContent = String(message || ''); }
   function updateReady() { create.disabled = Boolean(running) || !plugin.value || !song.files.length; }
   function selectPlugin() {
@@ -49,6 +53,12 @@
         if (!/^\/api\/plugin-films\/[a-f0-9]{32}\/video$/.test(data.url || '')) throw Error('Verified movie URL missing');
         const video = $('pluginFilmVideo'), download = $('pluginFilmDownload');
         video.src = data.url; download.href = data.url; result.hidden = false;
+        campaignLinks.replaceChildren();
+        for (const item of data.report?.campaign_films || []) {
+          if (!/^(?:showcase|[0-9]{2}-effect)\.mp4$/.test(item.file || '')) continue;
+          const link=document.createElement('a'); link.href=data.url.replace(/\/video$/, '/campaign/'+item.file); link.textContent='Download '+String(item.effect || 'Effect study'); link.download=item.file;
+          const line=document.createElement('p'); line.append(link); campaignLinks.append(line);
+        }
         const failures = data.report?.failures?.length || 0;
         setStatus(failures ? `Film exported with ${failures} unavailable performance(s). Review the report before using it.` : 'Verified film exported.');
         $('pluginFilmReport').textContent = `${data.report?.layer || ''} · ${data.report?.performances?.length || 0} verified performances`;
@@ -69,7 +79,7 @@
     e.preventDefault(); if (running || create.disabled) return;
     create.disabled = true; result.hidden = true; progress.value = 0;
     setStatus('Preparing local song and trusted native renderer…');
-    const fd = new FormData(); fd.set('plugin', plugin.value); fd.set('song', song.files[0]); fd.set('quality', quality.value);
+    const fd = new FormData(); fd.set('plugin', plugin.value); fd.set('song', song.files[0]); fd.set('quality', quality.value); fd.set('campaign',String(batch.checked));
     if (stem.files.length) fd.set('stem', stem.files[0]);
     try {
       const data = await request('/api/plugin-films/create', {method:'POST',body:fd});

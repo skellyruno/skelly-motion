@@ -33,7 +33,7 @@ def build_router(*,data,save_upload,register_job,executor,jobs,job_lock,fail_job
                 'separator_configured':bool(os.environ.get('SKELL_MOTION_SEPARATOR_MANIFEST')),
                 'notice':'Install/register a trusted Quick4 adapter for each plugin. Original aligned stems or a configured Skell Separator may be used. Without them, separation is an estimate.'}
     @router.post('/create')
-    async def create(request:Request,plugin:str=Form(...),song:UploadFile=File(...),stem:UploadFile|None=File(None),quality:str=Form('hd')):
+    async def create(request:Request,plugin:str=Form(...),song:UploadFile=File(...),stem:UploadFile|None=File(None),quality:str=Form('hd'),campaign:bool=Form(False)):
         local(request);items=configured();adapter=items.get(plugin)
         if adapter is None:raise HTTPException(400,'Select a registered plugin adapter')
         if quality not in ('hd','preview'):raise HTTPException(400,'Invalid resolution')
@@ -61,7 +61,7 @@ def build_router(*,data,save_upload,register_job,executor,jobs,job_lock,fail_job
             try:
                 from studio_plugin_films import create as direct
                 separator=os.environ.get('SKELL_MOTION_SEPARATOR_MANIFEST') or None
-                result=direct(adapter,audio,root/'cache'/plugin,output,stem=voice,separator=separator,quality=quality,cancel=lambda:check_cancel(job),progress=update)
+                result=direct(adapter,audio,root/'cache'/plugin,output,stem=voice,separator=separator,quality=quality,cancel=lambda:check_cancel(job),progress=update,campaign=campaign)
                 with job_lock:jobs[job].update(status='done',progress=100,stage='complete',url=f'/api/plugin-films/{ident}/video',report=result,elapsed_seconds=round(time.monotonic()-started,2))
             except Exception as exc:fail_job(job,exc,started)
         executor.submit(work);return {'job_id':job,'film_id':ident}
@@ -76,4 +76,16 @@ def build_router(*,data,save_upload,register_job,executor,jobs,job_lock,fail_job
             if json.loads(m.read_text()).get('output_sha256')!=digest(p):raise ValueError('output digest mismatch')
         except (OSError,ValueError,AttributeError):raise HTTPException(409,'Verified film integrity check failed')
         return FileResponse(p,media_type='video/mp4',filename='Skell-Motion-Plugin-Film.mp4')
+    @router.get('/{ident}/campaign/{name}')
+    def campaign_video(ident:str,name:str,request:Request):
+        local(request)
+        if not re.fullmatch(r'[0-9a-f]{32}',ident) or not re.fullmatch(r'(?:showcase|[0-9]{2}-effect)\.mp4',name):raise HTTPException(404,'Campaign film not found')
+        folder=root/ident;manifest=folder/'film.mp4.json';p=folder/'campaign'/name
+        if not manifest.is_file() or manifest.is_symlink() or not p.is_file() or p.is_symlink():raise HTTPException(404,'Verified campaign film not found')
+        from studio_product_performance_campaign import digest
+        try:
+            matches=[e for e in json.loads(manifest.read_text()).get('campaign_films',[]) if e['file']==name]
+            if len(matches)!=1 or matches[0]['sha256']!=digest(p):raise ValueError('output digest mismatch')
+        except (OSError,ValueError,AttributeError,KeyError,TypeError):raise HTTPException(409,'Campaign integrity check failed')
+        return FileResponse(p,media_type='video/mp4',filename=name)
     return router

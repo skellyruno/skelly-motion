@@ -14,3 +14,5 @@ psutil>=5.9,<8
 numpy>=1.24,<3
 # Required by integrated tracking and scene reconstruction.
 opencv-python-headless>=4.10,<5
+# Native plugin-film audio analysis and offline separation.
+scipy>=1.10,<2

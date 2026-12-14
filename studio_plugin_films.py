@@ -216,7 +216,7 @@ def mix_takes(mix,layer,takes):
     return out,report
 
 
-def render(adapter,takes,mixed,output,mode,quality='hd',*,cancel=lambda:None,progress=lambda *_:None):
+def render(adapter,takes,mixed,output,mode,quality='hd',*,cancel=lambda:None,progress=lambda *_:None,showcase_only=False):
     """Generic capture-first director: full native panels, precise control crop,
     calm editorial layout. No product-specific hardcoded artwork or knob geometry.
     """
@@ -256,14 +256,14 @@ def render(adapter,takes,mixed,output,mode,quality='hd',*,cancel=lambda:None,pro
                 self.rect(f,530,159,2,348,acc);self.text(f,p.label.upper(),555,166,18,fg,'mono',maxw=100)
                 phase='RISE' if i<27 else 'HOLD' if i<69 else 'RETURN'
                 self.text(f,phase,555,197,14,acc,'mono',maxw=100)
-                self.text(f,'NATIVE DSP / '+('ESTIMATED LAYER' if 'estimated' in mode.lower() else 'ALIGNED STEM'),40,519,12,fg,'mono',maxw=610);self.text(f,'SKELL MOTION',920,519,12,fg,'mono','right',maxw=180)
+                self.text(f,('RECORDED CONTROLS / ORIGINAL SOUNDTRACK' if showcase_only else 'NATIVE DSP / '+('ESTIMATED LAYER' if 'estimated' in mode.lower() else 'ALIGNED STEM')),40,519,12,fg,'mono',maxw=610);self.text(f,'SKELL MOTION',920,519,12,fg,'mono','right',maxw=180)
                 # Very short edge wipe only; never obscure the control.
                 if i<7:self.rect(f,0,0,960*(1-i/7),5,ACID)
                 return f
             # A coherent campaign, not unrelated footage reused from an older song.
             dark=k<48 or k>=624;bg=INK if dark else BONE;fg=WHITE if dark else INK;f=self.bg[bg].copy()
             if k<48:
-                self.text(f,'HEAR',42,78,172,WHITE,maxw=878);self.text(f,'THE CHANGE.',42,259,111,ACID,maxw=878);self.text(f,adapter.name.upper(),44,462,27,WHITE,'mono',maxw=880);return f
+                self.text(f,'WAKE' if showcase_only else 'HEAR',42,78,172,WHITE,maxw=878);self.text(f,'THE SIGNAL.' if showcase_only else 'THE CHANGE.',42,259,111,ACID,maxw=878);self.text(f,adapter.name.upper(),44,462,27,WHITE,'mono',maxw=880);return f
             if k>=624:
                 self.text(f,adapter.name.upper(),480,38,84,WHITE,align='center',maxw=890);self.picture(f,self.hero,480,310,865,373,1.,True);self.text(f,'SKELL AUDIO  /  REAL SOUND. REAL CONTROL.',480,519,13,ACID,'mono','center',maxw=880);return f
             if k<min(t['profile'].start for t in takes):
@@ -292,7 +292,7 @@ def render(adapter,takes,mixed,output,mode,quality='hd',*,cancel=lambda:None,pro
     return output
 
 
-def create(adapter,song,cache,output,*,stem=None,separator=None,quality='hd',cancel=lambda:None,progress=lambda *_:None):
+def create(adapter,song,cache,output,*,stem=None,separator=None,quality='hd',cancel=lambda:None,progress=lambda *_:None,campaign=False):
     adapter.validate();progress('audio preparation',3);cancel();mix,gain=decode_song(song)
     supplied=None
     if stem:
@@ -304,7 +304,14 @@ def create(adapter,song,cache,output,*,stem=None,separator=None,quality='hd',can
         except (ValueError,RuntimeError,OSError,subprocess.SubprocessError) as exc:
             cancel();failures.append({'effect':p.effect,'error':str(exc)})
     if not takes:raise RuntimeError('No verified native performance completed: '+str(failures))
-    cancel();progress('mixing verified performances',57);mixed,report=mix_takes(mix,layer,takes);render(adapter,takes,mixed,output,mode,quality,cancel=cancel,progress=progress)
+    cancel();progress('mixing verified performances',57);mixed,report=mix_takes(mix,layer,takes);render(adapter,takes,mixed,output,mode,quality,cancel=cancel,progress=(lambda stage,p:progress(stage, min(p,73))) if campaign else progress)
     result={'plugin':adapter.name,'style':STYLE,'source_sha256':digest(song),'output_sha256':digest(output),'layer':mode,'input_gain':gain,'performances':report,'failures':failures}
+    if campaign:
+        from studio_plugin_campaigns import native_spots
+        output=Path(output);folder=output.parent/'campaign';folder.mkdir(exist_ok=False)
+        progress('rendering original-soundtrack showcase',74)
+        visual=folder/'showcase.mp4';render(adapter,takes,mix,visual,mode,quality,cancel=cancel,progress=lambda *_:None,showcase_only=True)
+        progress('rendering individual effect studies',84)
+        result['campaign_films']=[{'file':visual.name,'sha256':digest(visual),'effect':'Product showcase','duration':30,'review':'draft'}]+native_spots(adapter,takes,mix,layer,folder,mode,size=FORMATS[quality],cancel=cancel)
     with Path(str(output)+'.json').open('x') as f:json.dump(result,f,indent=2)
     progress('complete',100);return result

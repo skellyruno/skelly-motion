@@ -34,6 +34,7 @@ jobs:
           node --check static/make.js
           node --check static/quick-create.js
           node --check static/welcome-preferences.js
+          node --check static/plugin-films.js
       - name: Test editor startup and UI actions
         run: |
           node --check static/app.js
@@ -44,6 +45,7 @@ jobs:
           node --check static/make.js
           node --check static/quick-create.js
           node --check static/welcome-preferences.js
+          node --check static/plugin-films.js
           node tests/preview_clock.mjs
           node tests/editor_smoke.mjs
           node tests/autoclip_smoke.mjs

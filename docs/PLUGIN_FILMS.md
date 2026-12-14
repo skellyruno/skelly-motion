@@ -1,0 +1,25 @@
+# Plugin videos inside Skell Motion — capture-first editorial
+
+Open Skell Motion's home screen and choose **Make a plugin video**. The intended workflow is select a registered plugin, select a song, optionally provide an aligned vocal stem, then Create advertisement. The server uses the existing job system and returns a verified 30-second film. A trusted adapter is required per plugin; it is not yet a universal VST3 host, and arbitrary third-party plugin capture is not certified. No new standalone Product Studio application is required. Existing legacy workbenches remain in Git for reproducibility.
+
+## Register once locally
+
+Use `plugin-adapters.json` in the Skell Motion workspace (`LYRICFORGE_DATA`), or set `SKELL_MOTION_PLUGIN_ADAPTERS` to a trusted operator-owned JSON file. Do not accept executable paths or manifests from browser requests. Example for a compatible native Skelliere test renderer (substitute actual local paths and hashes):
+
+```json
+{"version":1,"plugins":[{"id":"skelliere","name":"Skelliere","manifest":"renderer.json","profiles":[{"effect":"Demon","type":31,"knob":1,"label":"Formant","start":168,"rest":0.5,"target":0.1,"caption":"Deep vocal character"},{"effect":"Skell Verb","type":45,"knob":3,"label":"Mix","start":288,"rest":0.1,"target":0.9,"caption":"Open the space"},{"effect":"Skell Tape Echo","type":44,"knob":3,"label":"Mix","start":480,"rest":0.1,"target":0.9,"caption":"Let it repeat"}]}]}
+```
+
+`renderer.json` follows the existing Quick4 `renderer`, `sha256`, `source_commit` schema. Each compatible adapter supplies its own module and parameter addresses. It accepts `--module-performance INPUT.f32 AUTOMATION.txt NEW_TAKE_FOLDER TYPE KNOB SCALE`. The capture contract has 120 native 30fps focus frames, 48kHz stereo interleaved dry and processed f32, exact normalized readback and pixel-change trace, actual focus/control bounds, context images at 3840 pixels wide, and reported processor latency. The camera handles arbitrary aspect ratios rather than assuming Skelliere's aspect. Actual other-plugin native adapters, discovery, and physical VST3 host capture remain future work. Optional `hero` and `hero_sha256` point to a trusted genuine native full-editor capture; otherwise the recorded context image is used.
+
+## Stem providers
+
+Prefer the original aligned stereo vocal stem. Import only a stem aligned to the exact song start and sample clock. A trusted native Skell Separator offline manifest can be configured through `SKELL_MOTION_SEPARATOR_MANIFEST`. Build/export instructions live in `skellyruno/skell-separator-vst`, the authoritative separator repository. The adapter checks binary digest, exact output length, known latency and complementary reconstruction. Its voice output is still an estimate, not validated singing isolation. Without a configured stem or separator, use the explicitly identified harmonic center estimate, not a fake vocal stem. Existing pinned Demucs local analysis remains available separately; a real high-quality local stereo separation model integration is still required. No automatic model downloads or private audio uploads.
+
+## Approved creative defaults and acceptance
+
+Use R16's bone/charcoal/acid-green editorial identity, actual full native effect panels, correct original knobs, complete active control cells and clear labels; no spiral decoration, isolated Tape Echo display, recreated hardware, frantic parameter movement or artificial dancing rectangles. One smooth gesture with a sustained effect and return. Audible processing must use the same exact audio sent to the real plugin. Apply only the recorded processing difference to the source layer, preserve the original complementary residual, compensate declared sample latency (bounded to 250ms), and return to dry with a short envelope. This is not native bypass/tail validation. Record and report any failed performance. Keep private stems/recordings/films out of Git. Cache exact renderer/source/input/automation evidence and verify all file hashes before reuse. Do not regenerate the approved design from scratch each prompt.
+
+## R24 evidence
+
+360 newly captured native frames, 3 actual performances, 53 changed control-region frames each. Demon reported 1376 samples latency; Verb/Echo zero. R24 Verb/Echo raw native input/output difference energies 591.689035 / 329.558531 versus R23 351.143353 / 159.041431. These are not perceived quality metrics. Final R24 film: 1920x1080/24fps, 720 decoded frames, 30 seconds. Original mix outside demo windows preserved before final AAC encoding. Estimated harmonic layer used (no original vocal stem or neural model weights). Local real Skell Motion server API upload→verified cached capture→export completed in 84.08 seconds, no failed takes. Local browser navigation was blocked by administrator policy; GUI event wiring and JS syntax checked, complete graphical interaction and packaged Windows build remain unverified. Native Skell Separator bridge contract tested with synthetic fixtures; own-engine binary build and real-music quality remain pending. No arbitrary-plugin runtime verification claimed.

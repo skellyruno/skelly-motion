@@ -126,3 +126,27 @@
 - Provide a concise handoff for a new chat containing the project, repository, branch, latest commit, completed work, test results, outstanding failures, and next priorities.
 - Preserve important technical decisions and approved UI designs.
 - Make the handoff detailed enough to continue development without repeating earlier work.
+
+## 13. Product Studio default production profile (R23)
+
+- For a new Skelliere product film, start from the approved R16 editorial direction and R20–R23 real native performance workflow. Reuse the current pinned Quick4 renderer, verified full capture archives, saved project and content-addressed native takes. Do not recreate older directors or ask the owner to repeat established creative preferences.
+- Default to clean bone/charcoal/acid-green editorial layouts, authentic original faceplates, actual attached controls, readable parameter values, restrained camera movement and complete effect context. No reconstructed knobs, decorative spirals, detached Tape Echo display shots or frantic beat-by-beat knob movements.
+- Make control motion audible where appropriate: deliberate rise, hold and release, actual DSP processing of a selected aligned layer, verified input/output sample identity, preserve unrelated mix content, gain/headroom checks and explicit return to dry. Never represent a harmonic-center estimate as isolated vocals, never invent DSP states, and do not claim true native bypass when an external editorial crossfade is used. Use supplied aligned stems or a verified local separation model when available; keep private music and recordings outside Git.
+- Prefer a single saved production project and one-click create/export. A new-song path should reuse pinned assets automatically, prepare the first 30 seconds, avoid clipping including AAC decode overshoot, cache verified bases and native takes, and create a new output rather than overwrite the approved film. Verify the actual final movie and GUI. Distinguish a previously captured animation from fresh song-driven DSP evidence. Report failed effects individually and preserve all historical versions. See docs/PRODUCT_STUDIO_R23.md.
+
+
+## Plugin films — integrated Skell Motion production (R24)
+- Use the existing Skell Motion application and job system, not a separate production app. Support compatible registered plugin adapters; do not claim arbitrary VST3 capture until verified.
+- Preserve R16 editorial identity, full authentic controls, slow purposeful gestures and audible native processing. No decorative spirals, isolated Tape Echo artwork or invented knob movement.
+- Prefer aligned actual stems or a verified separator, label estimates honestly, compensate reported latency and preserve the complementary mix. Reuse verified capture caches. Keep private media out of Git. See docs/PLUGIN_FILMS.md.
+
+
+## Launch campaign — one flagship (R26)
+- Keep one selected flagship per plugin launch. Preserve R23 as the Skelliere creative baseline; alternate cuts remain drafts, never overwrite the approved film. Separate visual showcases from audible effect studies.
+- Prefer clear same-phrase original/processed/original comparisons at the same gain, honest layer provenance, complete native effect panels, deliberate automation and distinct effect identities. Never call an editorial return native bypass, or promote a separator solely on synthetic results. New captures require actual parameter and audio verification.
+- See docs/PLUGIN_FILMS_R26.md.
+
+
+## Refined performance direction (R27)
+- Do not repeat two full-rack reveals back-to-back. Use a genuine hardware macro or distinct effect as the first shot, then reveal the full plugin.
+- Prefer slow intentional multi-control performance, original control labels/readouts, complete panels and varied effect-specific layouts. Demonstrate Pitch and Formant together on Demon; Time/Feedback/Mix on Tape Echo; Decay/Pre/Mix on Verb. Never fake the sound or change unrelated stems. Preserve R23 as the baseline; one flagship candidate plus effect studies. See docs/PLUGIN_FILMS_R27.md.

@@ -1,0 +1,5 @@
+# Signature direction follow-up to R59
+
+Four active directions: Liminal Horror, Nocturnal Ritual, Liquid Chrome and Skelly Signature. Violet Editorial stays readable for old saved projects and hidden from normal selection. Accent color is independent of direction. Signature shares the nocturnal atmosphere and bounded matte echo, with restrained subject highlights instead of global metallic distortion. Liquid Chrome now uses two short lower-amplitude windows. Ambiguous competing matte components immediately reject prior reuse. Idle native worker retirement publishes the empty state only after cleanup, addressing the observed R59 CI failure.
+
+No private footage or reconstructed emblem committed. The original music-video emblem and newer 3D mark must be treated as independent assets; use the owner-reviewed original transparent PNG in the existing emblem artwork workflow. No claim of true scene depth, music-aware scheduling, new semantic segmentation, or verified UI/native build. Legacy Violet remains loadable; revised Chrome and Liminal rendering may differ from prior renders. Keep earlier exports and commit history.

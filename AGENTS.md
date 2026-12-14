@@ -145,3 +145,8 @@
 - Keep one selected flagship per plugin launch. Preserve R23 as the Skelliere creative baseline; alternate cuts remain drafts, never overwrite the approved film. Separate visual showcases from audible effect studies.
 - Prefer clear same-phrase original/processed/original comparisons at the same gain, honest layer provenance, complete native effect panels, deliberate automation and distinct effect identities. Never call an editorial return native bypass, or promote a separator solely on synthetic results. New captures require actual parameter and audio verification.
 - See docs/PLUGIN_FILMS_R26.md.
+
+
+## Refined performance direction (R27)
+- Do not repeat two full-rack reveals back-to-back. Use a genuine hardware macro or distinct effect as the first shot, then reveal the full plugin.
+- Prefer slow intentional multi-control performance, original control labels/readouts, complete panels and varied effect-specific layouts. Demonstrate Pitch and Formant together on Demon; Time/Feedback/Mix on Tape Echo; Decay/Pre/Mix on Verb. Never fake the sound or change unrelated stems. Preserve R23 as the baseline; one flagship candidate plus effect studies. See docs/PLUGIN_FILMS_R27.md.

@@ -92,12 +92,12 @@ def roi_camera(control,shape,aspect=4/3,padding=2.1):
 
 def take_names():return ('take.json','events.csv','dry.f32','processed.f32','context-first.png','context-last.png',*(f'focus-{i:04d}.png' for i in range(FRAMES)))
 
-def verify_take(folder,a,expected_plan,*,type_id,knob,scale,decode=True):
+def verify_take(folder,a,expected_plan,*,type_id,knob,scale,decode=True,context_aspect=1260/842):
     from PIL import Image
     root=Path(folder);m=json.loads((root/'take.json').read_text());expected_plan=validate_plan(expected_plan)
     for key,val in {'version':1,'type':type_id,'knob':knob,'scale':scale,'fps':30,'frames':120,'sample_rate':48000}.items():
         if m.get(key)!=val:raise ValueError('native metadata mismatch '+key)
-    if len(m['context'])!=2 or m['context'][0]!=3840 or abs(m['context'][1]-842*3840/1260)>2 or len(m['focus'])!=2 or len(m['control'])!=4:raise ValueError('missing native UHD context geometry')
+    if len(m['context'])!=2 or m['context'][0]!=3840 or not 64<=m['context'][1]<=8192 or (context_aspect is not None and abs(m['context'][1]-3840/context_aspect)>2) or len(m['focus'])!=2 or len(m['control'])!=4 or any(not 64<=v<=8192 for v in m['focus']):raise ValueError('missing native UHD context geometry')
     roi_camera(m['control'],m['focus']);rows=list(csv.DictReader((root/'events.csv').open(newline='')))
     if len(rows)!=FRAMES or any(int(r['frame'])!=i or int(r['sample'])!=i*1600 for i,r in enumerate(rows)):raise ValueError('capture clock mismatch')
     requested=np.array([float(r['requested']) for r in rows]);readback=np.array([float(r['readback']) for r in rows]);changes=np.array([int(r['changed_pixels']) for r in rows]);validate_plan(readback)

@@ -9,5 +9,6 @@ psutil>=5.9,<8
 numpy>=1.24,<3
 # Geometry, motion tracking and calibrated scene reconstruction.
 opencv-python-headless>=4.10,<5
-# Local harmonic/percussive audio-layer estimation and resampling for Product Studio.
-scipy>=1.11,<2
+
+# Native plugin film audio analysis and offline separation.
+scipy>=1.10,<2

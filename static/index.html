@@ -432,7 +432,7 @@
         </label>
         <small>Vocabulary is a hint—not a guaranteed transcription. It does not change the model.</small>
       </details>
-    </div><div class="welcome-features"><span>✳ AI lyric detection</span><span>✳ Word-level sync</span><span>✳ MP4 export</span></div><div class="welcome-secondary-actions"><button id="returnActiveBtn" class="demo-btn hidden" type="button">↩ Return to active project <span>→</span></button><button id="resumeLastBtn" class="demo-btn hidden" type="button">↻ Resume last project <span>→</span></button><button id="openProjectsWelcome" class="demo-btn" type="button">▦ Open a saved project <span>→</span></button><button id="openClipStudio" class="demo-btn" type="button">✂ Clip a long video into Shorts <span>→</span></button><button id="openMake" class="demo-btn" type="button">✦ Make a music video, animation or stream pack <span>→</span></button><button id="demoBtn" class="demo-btn">Or explore the demo editor <span>→</span></button></div><details class="welcome-appearance"><summary>Appearance</summary><div class="welcome-appearance-options"><label for="welcomeAppearance">Theme <select id="welcomeAppearance"><option value="skelly">Skelly (green)</option><option value="clean">Clean (white)</option></select></label><label for="welcomeArtwork"><input type="checkbox" id="welcomeArtwork" checked /> Show spiral</label></div></details></div><aside class="welcome-hub-art" aria-hidden="true"><div class="motion-radar"><img src="/static/skelly-radar.png" width="531" height="505" alt="" /></div><span class="welcome-hub-label">SKELLY / CREATIVE STUDIO</span></aside></div>
+    </div><div class="welcome-features"><span>✳ AI lyric detection</span><span>✳ Word-level sync</span><span>✳ MP4 export</span></div><div class="welcome-secondary-actions"><button id="returnActiveBtn" class="demo-btn hidden" type="button">↩ Return to active project <span>→</span></button><button id="resumeLastBtn" class="demo-btn hidden" type="button">↻ Resume last project <span>→</span></button><button id="openProjectsWelcome" class="demo-btn" type="button">▦ Open a saved project <span>→</span></button><button id="openClipStudio" class="demo-btn" type="button">✂ Clip a long video into Shorts <span>→</span></button><button id="openPluginFilm" class="demo-btn" type="button">✦ Make a plugin video <span>→</span></button><button id="openMake" class="demo-btn" type="button">✦ Make a music video, animation or stream pack <span>→</span></button><button id="demoBtn" class="demo-btn">Or explore the demo editor <span>→</span></button></div><details class="welcome-appearance"><summary>Appearance</summary><div class="welcome-appearance-options"><label for="welcomeAppearance">Theme <select id="welcomeAppearance"><option value="skelly">Skelly (green)</option><option value="clean">Clean (white)</option></select></label><label for="welcomeArtwork"><input type="checkbox" id="welcomeArtwork" checked /> Show spiral</label></div></details></div><aside class="welcome-hub-art" aria-hidden="true"><div class="motion-radar"><img src="/static/skelly-radar.png" width="531" height="505" alt="" /></div><span class="welcome-hub-label">SKELLY / CREATIVE STUDIO</span></aside></div>
 
     <div id="reviewOverlay" class="modal-overlay hidden"><div class="review-modal"><div class="modal-top"><span class="eyebrow">STEP 01 OF 02</span><button id="closeReview" title="Close" class="modal-close">×</button></div><div class="modal-visual"><span class="modal-icon">♪</span><span class="step-chain"><b>UPLOAD</b><i></i><b>REVIEW</b><i></i><span>CREATE</span></span></div><h2 id="reviewTitle">Review your lyrics.</h2><p id="reviewDescription">We picked up the lyrics in your song. Fix anything we missed before we sync them to the timeline.</p><div id="transcribeProgress" class="transcribe-progress hidden" aria-live="polite"><div class="loading-orbit"></div><strong>Preparing your song…</strong><span>Using your existing Whisper AI model.</span><div class="transcribe-meter" id="transcribeMeterTrack" role="progressbar" aria-label="Audio analyzed" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="transcribeMeter"></div></div><small class="transcribe-note">Progress measures analyzed audio, not time remaining.</small></div><textarea id="lyricsText" spellcheck="false" placeholder="Your lyrics will appear here. You can also type or paste lyrics manually."></textarea><div id="reviewWarning" class="review-warning hidden"></div>
           <div id="uncertainReview" class="uncertain-review hidden">
@@ -859,5 +859,27 @@
   <script src="/static/make.js"></script>
   <script src="/static/quick-create.js"></script>
 <script src="/static/welcome-preferences.js"></script>
+  <dialog id="pluginFilmDialog" aria-labelledby="pluginFilmTitle">
+    <header><div><div class="plugin-film-eyebrow">SKELL MOTION / NATIVE CAPTURE</div><h2 id="pluginFilmTitle">Make a plugin video</h2></div><button class="ghost-btn" type="button" id="pluginFilmClose">Close</button></header>
+    <div class="plugin-film-body">
+      <p>Choose a plugin and a song. Skell Motion records real controls and DSP, directs the camera and creates a 30-second advertisement.</p>
+      <form id="pluginFilmForm">
+        <div class="plugin-film-fields">
+          <label>Plugin<select id="pluginFilmPlugin" required><option value="">Detecting adapters…</option></select></label>
+          <label>Output<select id="pluginFilmQuality"><option value="hd">Full HD · 1920 × 1080</option><option value="preview">Preview · 960 × 540</option></select></label>
+          <label>Song<input type="file" id="pluginFilmSong" accept="audio/*,.mp4" required></label>
+          <label>Aligned vocal stem (optional)<input type="file" id="pluginFilmStem" accept="audio/*,.mp4"></label>
+        </div>
+        <p id="pluginFilmConfig">Detecting available separation engine…</p>
+        <div class="plugin-film-preview"><strong>PERFORMANCE PLAN · REAL CONTROL CHANGES</strong><ul id="pluginFilmEffects"></ul><p>Slow gestures · genuine complete panels · verified local capture reuse · no artificial hardware.</p></div>
+        <div class="plugin-film-actions"><button id="pluginFilmCreate" class="primary-btn" type="submit" disabled>Create advertisement</button><button id="pluginFilmCancel" class="ghost-btn" type="button" disabled>Cancel</button><button id="pluginFilmRefresh" class="ghost-btn" type="button" hidden>Refresh status</button></div>
+      </form>
+      <progress id="pluginFilmProgress" max="100" value="0" aria-label="Plugin film production progress"></progress>
+      <div id="pluginFilmStatus" class="plugin-film-status" role="status" aria-live="polite"></div>
+      <div id="pluginFilmResult" hidden><strong>Verified film</strong><video id="pluginFilmVideo" controls preload="metadata" playsinline></video><p id="pluginFilmReport"></p><a id="pluginFilmDownload" download>Download film</a></div>
+    </div>
+  </dialog>
+  <link rel="stylesheet" href="/static/plugin-films.css"/>
+  <script src="/static/plugin-films.js"></script>
 </body>
 </html>

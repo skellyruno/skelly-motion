@@ -5539,4 +5539,7 @@ app.include_router(build_scene_router(project_dir=project_dir,read_project=read_
 from studio_sequence_api import build_router as build_sequence_router
 app.include_router(build_sequence_router(project_dir=project_dir,read_project=read_project,broll_library=broll_library,brand_asset=brand_asset,probe_media=clips.probe_media,register_job=register_job,executor=executor,jobs=jobs,job_lock=job_lock,fail_job=fail_job,check_cancel=check_cancel,sanitize_settings=sanitize_settings,recognize_audio=lambda path,duration,cancel:recognize_creator_recording(path,duration,cancel,local_only=True)))
 
+from studio_plugin_films_api import build_router as build_plugin_film_router
+app.include_router(build_plugin_film_router(data=DATA,save_upload=save_upload,register_job=register_job,executor=executor,jobs=jobs,job_lock=job_lock,fail_job=fail_job,check_cancel=check_cancel))
+
 app.mount("/static", StaticFiles(directory=STATIC), name="static")

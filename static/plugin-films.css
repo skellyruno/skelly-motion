@@ -1,0 +1,23 @@
+#pluginFilmDialog{width:min(800px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;color:#e9e5d6;background:#141816;border:1px solid #3b4d40;border-radius:14px;padding:0;box-shadow:0 24px 100px #0009;font-family:Arial,sans-serif}
+#pluginFilmDialog::backdrop{background:#030806ce;backdrop-filter:blur(5px)}
+#pluginFilmDialog header{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:26px 28px 20px;border-bottom:1px solid #344239}
+#pluginFilmDialog h2{font-size:28px;margin:8px 0 0;letter-spacing:-.8px;color:#f4f0e5}
+#pluginFilmDialog .plugin-film-eyebrow{color:#b8eb78;font:12px monospace;letter-spacing:1.6px}
+#pluginFilmDialog .plugin-film-body{padding:24px 28px;display:grid;gap:18px}
+#pluginFilmDialog p{margin:0;color:#b6c1b5;line-height:1.5;font-size:14px}
+#pluginFilmDialog form{display:grid;gap:14px}
+#pluginFilmDialog .plugin-film-fields{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+#pluginFilmDialog label{display:flex;flex-direction:column;gap:7px;font-weight:600;color:#e9e5d6;font-size:13px;min-width:0}
+#pluginFilmDialog select,#pluginFilmDialog input{width:100%;min-width:0;box-sizing:border-box;background:#1f2823;color:#ece9df;border:1px solid #425449;padding:10px;border-radius:6px;font:14px Arial,sans-serif}
+#pluginFilmDialog input[type=file]::file-selector-button{background:#34483b;color:#ece9df;border:0;border-radius:4px;padding:7px 9px;margin-right:8px}
+#pluginFilmDialog .plugin-film-preview{display:grid;gap:8px;padding:16px;background:#0e1510;border:1px solid #2b3c31;border-radius:8px}
+#pluginFilmDialog .plugin-film-preview strong{font-size:13px;color:#b8eb78}
+#pluginFilmDialog ul{margin:0;padding-left:20px;font-size:13px;line-height:1.75;color:#e0e5dc}
+#pluginFilmDialog .plugin-film-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+#pluginFilmDialog button{font-size:13px}
+#pluginFilmDialog button:disabled{opacity:.45;cursor:not-allowed}
+#pluginFilmDialog progress{width:100%;accent-color:#b8eb78;height:10px}
+#pluginFilmDialog .plugin-film-status{min-height:24px;color:#e4eadf;font-size:13px;line-height:1.6;overflow-wrap:anywhere}
+#pluginFilmDialog video{width:100%;background:black;border-radius:5px;margin:10px 0}
+#pluginFilmDialog a{color:#b8eb78}
+@media(max-width:620px){#pluginFilmDialog .plugin-film-fields{grid-template-columns:1fr}#pluginFilmDialog header,#pluginFilmDialog .plugin-film-body{padding:18px}#pluginFilmDialog h2{font-size:22px}}

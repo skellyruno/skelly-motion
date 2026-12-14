@@ -126,3 +126,10 @@
 - Provide a concise handoff for a new chat containing the project, repository, branch, latest commit, completed work, test results, outstanding failures, and next priorities.
 - Preserve important technical decisions and approved UI designs.
 - Make the handoff detailed enough to continue development without repeating earlier work.
+
+## 13. Product Studio default production profile (R23)
+
+- For a new Skelliere product film, start from the approved R16 editorial direction and R20–R23 real native performance workflow. Reuse the current pinned Quick4 renderer, verified full capture archives, saved project and content-addressed native takes. Do not recreate older directors or ask the owner to repeat established creative preferences.
+- Default to clean bone/charcoal/acid-green editorial layouts, authentic original faceplates, actual attached controls, readable parameter values, restrained camera movement and complete effect context. No reconstructed knobs, decorative spirals, detached Tape Echo display shots or frantic beat-by-beat knob movements.
+- Make control motion audible where appropriate: deliberate rise, hold and release, actual DSP processing of a selected aligned layer, verified input/output sample identity, preserve unrelated mix content, gain/headroom checks and explicit return to dry. Never represent a harmonic-center estimate as isolated vocals, never invent DSP states, and do not claim true native bypass when an external editorial crossfade is used. Use supplied aligned stems or a verified local separation model when available; keep private music and recordings outside Git.
+- Prefer a single saved production project and one-click create/export. A new-song path should reuse pinned assets automatically, prepare the first 30 seconds, avoid clipping including AAC decode overshoot, cache verified bases and native takes, and create a new output rather than overwrite the approved film. Verify the actual final movie and GUI. Distinguish a previously captured animation from fresh song-driven DSP evidence. Report failed effects individually and preserve all historical versions. See docs/PRODUCT_STUDIO_R23.md.
